@@ -3,7 +3,7 @@
    Wer nur Lesezugriff hat, sieht alles, kann aber nichts ändern; das sichert die Datenbank ab, nicht diese Datei. */
 (function () {
   'use strict';
-  var VERSION = '5';
+  var VERSION = '6';
   var CFG = window.AKTIEN_CONFIG, sb = window.supabase.createClient(CFG.url, CFG.key);
   var nf = L.nf, eur = L.eur, pct = L.pct, cls = L.cls, esc = L.esc, num = L.num;
   var BOERSEN = { WIEN: 'Wien', XETRA: 'Xetra', NYSE: 'NYSE', NASDAQ: 'NASDAQ', SONST: 'Andere Börse' };
@@ -13,7 +13,7 @@
     pos: [], alarme: [], kz: {}, einst: {}, meldungen: [], trades: [], genutzt: 0,
     rechner: { boerse: 'WIEN', betrag: 5000, wochen: 4, ziel: 5 }, offen: {}, order: null, push: 'unbekannt', dreht: false,
     markt: null, mk: { zeit: 'm126', gruppe: 'alle', offen: null },
-    lage: null, pr: { symbol: null, betrag: 5000, such: '', modus: null, zeit: 'm6' }, div: {}, etf: null, kurve: {}
+    lage: null, pr: { symbol: null, betrag: 5000, such: '', modus: null, zeit: 'm6' }, div: {}, etf: null, kurve: {}, kpts: {}, dz: {}
   };
   var app = document.getElementById('app'), blatt = null, tt = null;
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -205,7 +205,12 @@
     if (!hatKurs) return '<article class="card">' + kopf + '</article>';
     var sigma = num(kz.sigma_tag), s200 = num(kz.schnitt200);
     return '<article class="card">' + kopf +
-      '<div class="spark"><svg data-zeichne="spark" data-id="' + id + '" role="img" aria-label="Kursverlauf heute"></svg></div>' +
+      (function () {
+        var z = S.dz[p.symbol] || 'heute', wahl = [['heute', 'Heute', 'Heute'], ['m1', '1 M', '1 Monat'], ['m6', '6 M', '6 Monate'], ['j1', '1 J', '1 Jahr'], ['j5', '5 J', '5 Jahre']];
+        return '<div class="seg zeitwahl klein" role="group" aria-label="Zeitraum der Kurve">' + wahl.map(function (w) { return '<button type="button" data-dzeit="' + w[0] + '" data-dsym="' + esc(p.symbol) + '" aria-label="' + w[2] + '" aria-pressed="' + (w[0] === z) + '">' + w[1] + '</button>'; }).join('') + '</div>' +
+          (z === 'heute' ? '<div class="spark"><svg data-zeichne="spark" data-id="' + id + '" role="img" aria-label="Kursverlauf heute"></svg></div>'
+            : kurveTeil(p.symbol, p, p.waehrung, num(p.kurs), true, z, 'd' + id, true));
+      })() +
       '<div class="lad"><svg data-zeichne="leiste" data-id="' + id + '" role="img" aria-label="Kurs im Vergleich zu Einstand, Break-even und Alarmen"></svg></div>' +
       (abst === null ? '' : '<p class="abstand">' + (abst > 0.004 ? 'Noch <b class="neg nw">' + pct(abst, false) + '</b> bis zum Break-even nach Spesen und KESt' : '<b class="pos nw">' + pct(-abst, false) + '</b> über dem Break-even, ein Verkauf wäre im Plus') + '</p>') +
       '<dl class="kv"><div><dt>Kurswert</dt><dd>' + eur(p.wert_eur) + '</dd></div>' +
@@ -543,7 +548,7 @@
       var r = await Promise.all([q(basis().range(0, 999)), q(basis().range(1000, 1999))]);
       S.kurve[sym] = { rows: (r[0] || []).concat(r[1] || []).filter(function (x) { return num(x.schluss) > 0; }).reverse().map(function (x) { return { tag: x.tag, k: num(x.schluss) }; }) };
     } catch (e) { S.kurve[sym] = { rows: [], fehler: true }; }
-    if (S.view === 'pruefen' && S.pr.symbol === sym) render();
+    if (S.view === 'depot' || (S.view === 'pruefen' && S.pr.symbol === sym)) render();
   }
   /* Durchschnittlicher Kaufkurs in der Währung der Aktie (aus den eigenen Käufen) */
   function kaufkurs(p) {
@@ -552,18 +557,18 @@
     (S.trades || []).forEach(function (t) { if (String(t.wertpapier_id) === String(p.wertpapier_id) && t.art === 'kauf') { st += num(t.stueck); w += num(t.stueck) * num(t.kurs); } });
     return st > 0 ? w / st : null;
   }
-  function kurveKarte(sym, p, waehrung, kurs, live) {
+  /* Kursverlauf als Baustein: kid unterscheidet mehrere Kurven auf einer Seite, kompakt für die Depotkarte */
+  function kurveTeil(sym, p, waehrung, kurs, live, z, kid, kompakt) {
     kurveLaden(sym);
-    var kd = S.kurve[sym], z = KZEIT[S.pr.zeit] ? S.pr.zeit : 'm6', kopf = '<h3>Kursverlauf</h3><div class="seg zeitwahl" role="group" aria-label="Zeitraum">' +
-      Object.keys(KZEIT).map(function (k) { return '<button type="button" data-kzeit="' + k + '" aria-pressed="' + (k === z) + '">' + KZEIT[k][0] + '</button>'; }).join('') + '</div>';
-    S.kpts = null;
-    if (!kd || kd.laedt) return '<section class="card">' + kopf + '<div class="kurve leer"><span class="mut">Lade …</span></div></section>';
+    var kd = S.kurve[sym], hoehe = kompakt ? ' style="height:130px"' : '';
+    delete S.kpts[kid];
+    if (!kd || kd.laedt) return '<div class="kurve leer"' + hoehe + '><span class="mut">Lade …</span></div>';
     var ab = isoVor(KZEIT[z][1]), pts = kd.rows.filter(function (r) { return r.tag >= ab; }), heute = L.heute();
     if (live && kurs > 0) {
       if (pts.length && pts[pts.length - 1].tag === heute) pts[pts.length - 1] = { tag: heute, k: kurs, live: true };
       else if (pts.length) pts = pts.concat([{ tag: heute, k: kurs, live: true }]);
     }
-    if (pts.length < 2) return '<section class="card">' + kopf + '<p class="mut" style="margin:12px 0 0">' + (kd.fehler ? 'Der Kursverlauf konnte nicht geladen werden.' : 'Für diesen Zeitraum gibt es noch keine Kurse.') + '</p></section>';
+    if (pts.length < 2) return '<p class="mut" style="margin:12px 0 0">' + (kd.fehler ? 'Der Kursverlauf konnte nicht geladen werden.' : 'Für diesen Zeitraum gibt es noch keine Kurse.') + '</p>';
     var kk = kaufkurs(p), werte = pts.map(function (x) { return x.k; }), lo = Math.min.apply(null, werte), hi = Math.max.apply(null, werte);
     var iHoch = werte.indexOf(hi), iTief = werte.indexOf(lo);
     if (kk) { lo = Math.min(lo, kk); hi = Math.max(hi, kk); }
@@ -574,37 +579,47 @@
     if (p && p.erster_kauf && p.erster_kauf >= pts[0].tag) pts.some(function (x, i) { if (x.tag >= p.erster_kauf) { iKauf = i; return true; } return false; });
     var v = pts[n - 1].k / pts[0].k - 1, dat = function (t) { return L.datum(t); };
     var info = '<b class="' + cls(v) + '">' + pct(v * 100, true, 1) + '</b> ' + KZEIT[z][2] + ' <span class="mut nw">von ' + L.geld(pts[0].k, waehrung) + ' auf ' + L.geld(pts[n - 1].k, waehrung) + '</span>';
-    S.kpts = { pts: pts, lo: lo, hi: hi, w: waehrung, kk: kk, info: info };
-    return '<section class="card">' + kopf +
-      '<p class="kinfo" id="k-info" aria-live="polite">' + info + '</p>' +
-      '<div class="kurve" id="kurve" role="img" aria-label="Kursverlauf ' + KZEIT[z][0] + ': von ' + L.geld(pts[0].k, waehrung) + ' auf ' + L.geld(pts[n - 1].k, waehrung) + '">' +
+    S.kpts[kid] = { pts: pts, lo: lo, hi: hi, w: waehrung, kk: kk, info: info };
+    return '<p class="kinfo" id="ki-' + kid + '" aria-live="polite">' + info + '</p>' +
+      '<div class="kurve" data-kid="' + kid + '"' + hoehe + ' role="img" aria-label="Kursverlauf ' + KZEIT[z][0] + ': von ' + L.geld(pts[0].k, waehrung) + ' auf ' + L.geld(pts[n - 1].k, waehrung) + '">' +
       '<svg viewBox="0 0 600 200" preserveAspectRatio="none" aria-hidden="true"><path class="flaeche" d="' + linie + 'L600 200L0 200Z"/>' +
       (kk ? '<path class="kauf" d="M0 ' + Y(kk).toFixed(1) + 'H600"/>' : '') + (iKauf >= 0 ? '<path class="kaufdatum" d="M' + X(iKauf).toFixed(1) + ' 0V200"/>' : '') +
       '<path class="linie" d="' + linie + '"/></svg>' +
-      '<span class="kmarke hoch" style="left:' + (iHoch / (n - 1) * 100).toFixed(1) + '%;top:' + (Y(pts[iHoch].k) / 2).toFixed(1) + '%"></span>' +
-      '<span class="kmarke tief" style="left:' + (iTief / (n - 1) * 100).toFixed(1) + '%;top:' + (Y(pts[iTief].k) / 2).toFixed(1) + '%"></span>' +
+      '<span class="kmarke" style="left:' + (iHoch / (n - 1) * 100).toFixed(1) + '%;top:' + (Y(pts[iHoch].k) / 2).toFixed(1) + '%"></span>' +
+      '<span class="kmarke" style="left:' + (iTief / (n - 1) * 100).toFixed(1) + '%;top:' + (Y(pts[iTief].k) / 2).toFixed(1) + '%"></span>' +
       '<i class="kstrich" hidden></i><i class="kpunkt" hidden></i></div>' +
       '<div class="kurve-t"><span>' + dat(pts[0].tag) + '</span><span>' + (pts[n - 1].live ? 'jetzt' : dat(pts[n - 1].tag)) + '</span></div>' +
-      '<dl class="kv" style="margin-top:10px"><div><dt>Höchster Kurs</dt><dd>' + L.geld(pts[iHoch].k, waehrung) + ' <span class="mut nw">am ' + dat(pts[iHoch].tag) + '</span></dd></div>' +
-      '<div><dt>Tiefster Kurs</dt><dd>' + L.geld(pts[iTief].k, waehrung) + ' <span class="mut nw">am ' + dat(pts[iTief].tag) + '</span></dd></div></dl>' +
-      (kk ? '<p class="mut kleg"><svg class="leg-kauf" viewBox="0 0 24 4" aria-hidden="true"><path d="M0 2H24"/></svg>Dein Kaufkurs ' + L.geld(kk, waehrung) + (iKauf >= 0 ? '. Die senkrechte Linie ist dein Kaufdatum.' : '') + '</p>' : '') +
-      '<p class="mut" style="margin:6px 0 0">Mit dem Finger über die Kurve fahren, um den Kurs an einem Tag zu sehen. Schlusskurse der Börse' + (live ? ', der letzte Punkt ist der aktuelle Kurs' : '') + '.</p></section>';
+      (kompakt
+        ? '<p class="mut kleg">' + (kk ? '<svg class="leg-kauf" viewBox="0 0 24 4" aria-hidden="true"><path d="M0 2H24"/></svg>' : '') + '<span>' + (kk ? 'Dein Kaufkurs ' + L.geld(kk, waehrung) + '. ' : '') + 'Höchster Kurs ' + L.geld(pts[iHoch].k, waehrung) + ', tiefster ' + L.geld(pts[iTief].k, waehrung) + '.</span></p>'
+        : '<dl class="kv" style="margin-top:10px"><div><dt>Höchster Kurs</dt><dd>' + L.geld(pts[iHoch].k, waehrung) + ' <span class="mut nw">am ' + dat(pts[iHoch].tag) + '</span></dd></div>' +
+          '<div><dt>Tiefster Kurs</dt><dd>' + L.geld(pts[iTief].k, waehrung) + ' <span class="mut nw">am ' + dat(pts[iTief].tag) + '</span></dd></div></dl>' +
+          (kk ? '<p class="mut kleg"><svg class="leg-kauf" viewBox="0 0 24 4" aria-hidden="true"><path d="M0 2H24"/></svg>Dein Kaufkurs ' + L.geld(kk, waehrung) + (iKauf >= 0 ? '. Die senkrechte Linie ist dein Kaufdatum.' : '') + '</p>' : '') +
+          '<p class="mut" style="margin:6px 0 0">Mit dem Finger über die Kurve fahren, um den Kurs an einem Tag zu sehen. Schlusskurse der Börse' + (live ? ', der letzte Punkt ist der aktuelle Kurs' : '') + '.</p>');
   }
-  function kurveFinger() {
-    var el = $('#kurve'), c = S.kpts; if (!el || !c) return;
-    var info = $('#k-info'), pkt = el.querySelector('.kpunkt'), str = el.querySelector('.kstrich');
-    var zeige = function (e) {
-      var r = el.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), i = Math.round(f * (c.pts.length - 1)), x = c.pts[i];
-      var xp = i / (c.pts.length - 1) * 100, yp = (1 - (x.k - c.lo) / (c.hi - c.lo)) * 100;
-      pkt.hidden = false; str.hidden = false; pkt.style.left = xp + '%'; str.style.left = xp + '%'; pkt.style.top = yp + '%';
-      var gg = c.kk ? x.k / c.kk - 1 : null;
-      info.innerHTML = '<b>' + L.geld(x.k, c.w) + '</b> ' + (x.live ? 'jetzt' : 'am ' + L.datum(x.tag)) + (gg !== null ? ' <span class="mut nw">' + pct(gg * 100, true, 1) + ' zu deinem Kaufkurs</span>' : '');
-    };
-    var weg = function () { pkt.hidden = true; str.hidden = true; info.innerHTML = c.info; };
-    el.addEventListener('pointerdown', zeige);
-    el.addEventListener('pointermove', function (e) { if (e.pointerType === 'mouse' || e.buttons) zeige(e); });
-    el.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') weg(); });
-    el.addEventListener('pointercancel', weg);
+  function kurveKarte(sym, p, waehrung, kurs, live) {
+    var z = KZEIT[S.pr.zeit] ? S.pr.zeit : 'm6';
+    return '<section class="card"><h3>Kursverlauf</h3><div class="seg zeitwahl" role="group" aria-label="Zeitraum">' +
+      Object.keys(KZEIT).map(function (k) { return '<button type="button" data-kzeit="' + k + '" aria-pressed="' + (k === z) + '">' + KZEIT[k][0] + '</button>'; }).join('') + '</div>' +
+      kurveTeil(sym, p, waehrung, kurs, live, z, 'lagebild', false) + '</section>';
+  }
+  /* Mit Finger oder Maus den Kurs an einem Tag zeigen; gilt für alle Kurven der Seite */
+  function kurvenFinger() {
+    app.querySelectorAll('.kurve[data-kid]').forEach(function (el) {
+      var c = S.kpts[el.dataset.kid], info = document.getElementById('ki-' + el.dataset.kid); if (!c || !info) return;
+      var pkt = el.querySelector('.kpunkt'), str = el.querySelector('.kstrich');
+      var zeige = function (e) {
+        var r = el.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), i = Math.round(f * (c.pts.length - 1)), x = c.pts[i];
+        var xp = i / (c.pts.length - 1) * 100, yp = (1 - (x.k - c.lo) / (c.hi - c.lo)) * 100;
+        pkt.hidden = false; str.hidden = false; pkt.style.left = xp + '%'; str.style.left = xp + '%'; pkt.style.top = yp + '%';
+        var gg = c.kk ? x.k / c.kk - 1 : null;
+        info.innerHTML = '<b>' + L.geld(x.k, c.w) + '</b> ' + (x.live ? 'jetzt' : 'am ' + L.datum(x.tag)) + (gg !== null ? ' <span class="mut nw">' + pct(gg * 100, true, 1) + ' zu deinem Kaufkurs</span>' : '');
+      };
+      var weg = function () { pkt.hidden = true; str.hidden = true; info.innerHTML = c.info; };
+      el.addEventListener('pointerdown', zeige);
+      el.addEventListener('pointermove', function (e) { if (e.pointerType === 'mouse' || e.buttons) zeige(e); });
+      el.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') weg(); });
+      el.addEventListener('pointercancel', weg);
+    });
   }
 
   /* ---------- Verkauf durchrechnen: jetzt verkaufen gegen weiter halten ---------- */
@@ -772,7 +787,7 @@
         (m && inhaber() && !bekannt ? '<div class="reihe"><button type="button" data-act="markt-beob" data-symbol="' + esc(sym) + '">Auf die Beobachtungsliste</button></div><p class="mut" style="margin:8px 0 0">Dort bekommst du laufende Kurse und kannst Warnungen setzen.</p>' : '') +
         bank +
         '<p class="note">Das Lagebild zeigt, was in ähnlicher Lage früher geschah, und rechnet die Kosten. Es ist keine Empfehlung und keine Anlageberatung. Die Entscheidung liegt bei dir.</p>',
-      nach: function () { pruefAus(); kurveFinger(); }
+      nach: pruefAus
     };
   }
   function pruefAus() {
@@ -819,6 +834,7 @@
     app.innerHTML = '<header class="band"><div class="wrap' + breit + '">' + v.band + '</div></header><main class="wrap' + breit + '">' + v.main + '</main>' + tabs();
     app.querySelectorAll('svg[data-zeichne]').forEach(function (s) { ro.observe(s); });
     if (v.nach) v.nach();
+    kurvenFinger();
     window.scrollTo(0, y);
   }
   function route() {
@@ -1040,6 +1056,7 @@
     if (d.pbetrag) { S.pr.betrag = Number(d.pbetrag); $('#p-betrag').value = d.pbetrag; pruefAus(); return; }
     if (d.pmodus) { S.pr.modus = d.pmodus; render(); return; }
     if (d.kzeit) { S.pr.zeit = d.kzeit; render(); return; }
+    if (d.dzeit && d.dsym) { S.dz[d.dsym] = d.dzeit; render(); return; }
     if (d.oart && S.order) { S.order.art = d.oart; orderBlatt(); return; }
     if (d.zeit) { S.mk.zeit = d.zeit; render(); return; }
     if (d.gruppe) { S.mk.gruppe = d.gruppe; S.mk.offen = null; render(); return; }
