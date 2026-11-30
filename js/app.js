@@ -3,7 +3,7 @@
    Wer nur Lesezugriff hat, sieht alles, kann aber nichts ändern; das sichert die Datenbank ab, nicht diese Datei. */
 (function () {
   'use strict';
-  var VERSION = '3';
+  var VERSION = '4';
   var CFG = window.AKTIEN_CONFIG, sb = window.supabase.createClient(CFG.url, CFG.key);
   var nf = L.nf, eur = L.eur, pct = L.pct, cls = L.cls, esc = L.esc, num = L.num;
   var BOERSEN = { WIEN: 'Wien', XETRA: 'Xetra', NYSE: 'NYSE', NASDAQ: 'NASDAQ', SONST: 'Andere Börse' };
@@ -13,7 +13,7 @@
     pos: [], alarme: [], kz: {}, einst: {}, meldungen: [], trades: [], genutzt: 0,
     rechner: { boerse: 'WIEN', betrag: 5000, wochen: 4, ziel: 5 }, offen: {}, order: null, push: 'unbekannt', dreht: false,
     markt: null, mk: { zeit: 'm126', gruppe: 'alle', offen: null },
-    lage: null, pr: { symbol: null, betrag: 5000, such: '' }
+    lage: null, pr: { symbol: null, betrag: 5000, such: '' }, div: {}, etf: null
   };
   var app = document.getElementById('app'), blatt = null, tt = null;
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -152,6 +152,50 @@
           '<p class="mut" style="margin:8px 0 0">Feiertage, verkürzte Tage und die Zeitumstellung in den USA sind eingerechnet. Für den 30. Dezember gilt der frühe Schluss des Vorjahres, bis die Börsen ihn bestätigen.</p></details></section>';
   }
 
+  /* ---------- Dividenden und Vergleich mit dem Welt-ETF ---------- */
+  var ETF = 'EUNL.DE', MONATE = ['Jänner', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  function isoVor(tage) { return new Date(Date.now() - tage * 86400000).toISOString().slice(0, 10); }
+  async function divLaden(syms) {
+    syms = syms.filter(function (x, i) { return x && !S.div[x] && syms.indexOf(x) === i; });
+    if (!syms.length) return;
+    syms.forEach(function (x) { S.div[x] = { laedt: true, rows: [], da: false }; });
+    try {
+      var r = await Promise.all([q(sb.from('dividenden').select('symbol,tag,betrag').in('symbol', syms).gte('tag', isoVor(800)).order('tag')), q(sb.from('dividenden_stand').select('symbol').in('symbol', syms))]);
+      syms.forEach(function (x) { S.div[x] = { rows: (r[0] || []).filter(function (d) { return d.symbol === x; }), da: (r[1] || []).some(function (d) { return d.symbol === x; }) }; });
+    } catch (e) { syms.forEach(function (x) { S.div[x] = { rows: [], da: false }; }); }
+    if (S.view === 'depot' || S.view === 'pruefen') render();
+  }
+  /* Dividende der letzten 12 Monate und die nächste erwartete Zahlung (gleicher Monat wie im Vorjahr, eine Schätzung) */
+  function divInfo(sym) {
+    var d = S.div[sym];
+    if (!d || d.laedt) return { laedt: true };
+    if (!d.da) return { fehlt: true };
+    var heute = L.heute(), vor1 = isoVor(365), l12 = d.rows.filter(function (r) { return r.tag > vor1; });
+    var kand = l12.map(function (r) { return { tag: (Number(r.tag.slice(0, 4)) + 1) + r.tag.slice(4), betrag: num(r.betrag) }; }).filter(function (r) { return r.tag > heute; }).sort(function (a, b) { return a.tag < b.tag ? -1 : 1; });
+    return { summe: l12.reduce(function (a, r) { return a + num(r.betrag); }, 0), anzahl: l12.length, letzte: d.rows[d.rows.length - 1] || null, naechste: kand[0] || null };
+  }
+  function monatText(iso) { return MONATE[Number(iso.slice(5, 7)) - 1] + ' ' + iso.slice(0, 4); }
+  /* Schlusskurse des Welt-ETF heute und an den Kauftagen der eigenen Positionen */
+  async function etfLaden() {
+    var tage = {}; bestand().forEach(function (p) { if (p.erster_kauf) tage[p.erster_kauf] = true; });
+    var liste = Object.keys(tage);
+    if (S.etf && liste.some(function (t) { return !(t in S.etf.am); })) S.etf = null;
+    if (S.etf || S.etfLaedt || !liste.length) return;
+    S.etfLaedt = true;
+    try {
+      var hol = function (t) { var x = sb.from('kurs_tage').select('tag,schluss').eq('symbol', ETF); if (t) x = x.lte('tag', t); return q(x.order('tag', { ascending: false }).limit(1)); };
+      var r = await Promise.all([hol(null)].concat(liste.map(hol))), am = {};
+      liste.forEach(function (t, i) { am[t] = (r[i + 1] || [])[0] || null; });
+      S.etf = { jetzt: (r[0] || [])[0] || null, am: am };
+    } catch (e) { var leer = {}; liste.forEach(function (t) { leer[t] = null; }); S.etf = { jetzt: null, am: leer }; }
+    S.etfLaedt = false;
+    if (S.view === 'depot' || S.view === 'pruefen') render();
+  }
+  function etfSeit(p) {
+    var a = S.etf && S.etf.jetzt && p.erster_kauf && S.etf.am[p.erster_kauf];
+    return a && num(a.schluss) > 0 ? num(S.etf.jetzt.schluss) / num(a.schluss) - 1 : null;
+  }
+
   /* ---------- Depot ---------- */
   function karte(p) {
     var id = esc(p.wertpapier_id), ke = num(p.kurs_eur), hatKurs = p.kurs !== null && p.kurs !== undefined, kz = S.kz[p.symbol] || {};
@@ -174,6 +218,11 @@
       (sigma ? '<div><dt>Übliche Schwankung am Tag</dt><dd>±' + nf(sigma * 100, 1) + ' %</dd></div>' : '') +
       (s200 ? '<div><dt>200-Tage-Schnitt</dt><dd>' + L.geld(s200, p.waehrung) + (num(p.kurs) >= s200 ? ', Kurs liegt darüber' : ', Kurs liegt darunter') + '</dd></div>' : '') +
       (kz.hoch52 ? '<div class="ganz"><dt>Spanne der letzten 12 Monate</dt><dd>' + L.geld(kz.tief52, p.waehrung) + ' bis ' + L.geld(kz.hoch52, p.waehrung) + '</dd></div>' : '') +
+      (function () {
+        var di = divInfo(p.symbol), es = etfSeit(p), ein = num(p.einstand);
+        return (di.summe > 0 ? '<div class="ganz"><dt>Dividende</dt><dd>' + L.geld(di.summe, p.waehrung) + ' je Aktie in 12 Monaten' + (num(p.kurs) > 0 ? ' (' + pct(di.summe / num(p.kurs) * 100, false, 1) + ')' : '') + (di.naechste ? ', nächste voraussichtlich ' + monatText(di.naechste.tag) : '') + '</dd></div>' : '') +
+          (es !== null && ein > 0 ? '<div class="ganz"><dt>Seit dem ersten Kauf, nur Kurs</dt><dd>Aktie <span class="' + cls(ke / ein - 1) + '">' + pct((ke / ein - 1) * 100, true, 1) + '</span>, Welt-ETF <span class="' + cls(es) + '">' + pct(es * 100, true, 1) + '</span></dd></div>' : '');
+      })() +
       '</dl></details>' +
       '<div class="reihe"><button type="button" class="pri" data-act="pruefen" data-symbol="' + esc(p.symbol) + '">Prüfen</button>' +
       (inhaber() ? '<button type="button" data-act="order" data-art="verkauf" data-wid="' + id + '">Verkauf eintragen</button><button type="button" data-act="order" data-art="kauf" data-wid="' + id + '">Nachkauf eintragen</button>' : '') + '</div>' +
@@ -181,6 +230,8 @@
   }
   function vDepot() {
     var s = summen(), pos = bestand(), alt = veraltet(), tag = s.vortag ? s.heute / s.vortag * 100 : null;
+    divLaden(pos.map(function (p) { return p.symbol; })); etfLaden();
+    var ev = pos.length && pos.every(function (p) { return etfSeit(p) !== null && num(p.kaufwert_eur) > 0; }) ? pos.reduce(function (a, p) { a.k += num(p.kaufwert_eur); a.w += num(p.wert_eur); a.e += num(p.kaufwert_eur) * (1 + etfSeit(p)); return a; }, { k: 0, w: 0, e: 0 }) : null;
     var beob = S.pos.filter(function (p) { return !(num(p.stueck) > 0) && p.beobachten; });
     var meine = {}; S.pos.forEach(function (p) { if ((num(p.stueck) > 0 || p.beobachten) && PLATZ[p.boerse]) meine[PLATZ[p.boerse]] = true; });
     var bzAlle = L.boersen(new Date()), bz = bzAlle.filter(function (b) { return meine[b.id]; });
@@ -189,7 +240,8 @@
       band: '<div class="oben"><h1>Depot</h1><button type="button" class="rund' + (S.dreht ? ' dreht' : '') + '" data-act="aktualisieren" aria-label="Kurse jetzt aktualisieren"><svg viewBox="0 0 24 24">' + IC.neu + '</svg></button></div>' +
         '<div class="gross">' + eur(s.wert) + '</div>' +
         (pos.length ? '<div class="zeile"><span class="chip">' + eur(s.gv, 1) + ' / ' + pct(s.kosten ? s.gv / s.kosten * 100 : 0) + '</span><span>seit Kauf inkl. Spesen</span></div>' +
-          (tag === null ? '' : '<div class="zeile"><span>Heute ' + eur(s.heute, 1) + ' (' + pct(tag) + ')</span></div>') : '') +
+          (tag === null ? '' : '<div class="zeile"><span>Heute ' + eur(s.heute, 1) + ' (' + pct(tag) + ')</span></div>') +
+          (ev ? '<div class="zeile"><span>Seit Kauf, nur Kurse: Depot ' + pct((ev.w / ev.k - 1) * 100, true, 1) + ', Welt-ETF ' + pct((ev.e / ev.k - 1) * 100, true, 1) + '</span></div>' : '') : '') +
         '<div class="zeile"><span>' + esc(L.boersenKurz(bz)) + '</span></div>',
       main: (alt ? '<p class="hinweis warn">' + esc(alt) + '</p>' : '') +
         (inhaber() ? '' : '<p class="hinweis">Du liest mit. Orders, Alarme und Konditionen ändert nur der Inhaber des Depots.</p>') +
@@ -510,6 +562,7 @@
     if (!S.lage) lageLaden();
     var sym = S.pr.symbol;
     if (!sym) return pruefStart();
+    divLaden([sym]); etfLaden();
     var zurueck = '<a class="zurueck" href="#pruefen">‹ Andere Aktie</a>', p = S.pos.find(function (x) { return x.symbol === sym; }) || null;
     if (!S.markt || !S.lage) return { band: zurueck + '<h1>' + esc(p ? p.name : sym) + '</h1>', main: '<p class="lade" style="padding-top:60px">Lade …</p>' };
     var m = S.markt.find(function (x) { return x.symbol === sym; }) || null;
@@ -520,7 +573,7 @@
     var hatBestand = !!p && num(p.stueck) > 0, mon = num((S.einst.plan || {}).haltedauer_monate) || 6, jetzt = new Date();
     var g = m ? gruppeVon(m) : null, ml = g ? S.lage.ml[g] || null : null, ms = marktStand(ml), oben = ms ? ml.abstand > 0 : null, stufe = m ? stufeVon(m.punkte) : null;
     var hk = function (ob, st) { return S.lage.hk[g + (ob ? '+' : '-') + st] || null; };
-    var h = ms ? hk(oben, stufe || 'alle') : null, ha = ms ? hk(oben, 'alle') : null, hg = ms === 'kippe' ? hk(!oben, stufe || 'alle') : null;
+    var h = ms ? hk(oben, stufe || 'alle') : null, ha = ms ? hk(oben, 'alle') : null, hg = ms === 'kippe' ? hk(!oben, stufe || 'alle') : null, he = S.lage.hk['ETF+alle'] || null;
 
     var band = zurueck + '<h1>' + esc(name) + '</h1><p>' + (m ? esc(m.sektor) + ', ' + esc(m.region) + '. ' : '') +
       (kurs ? (live ? 'Kurs ' : 'Schlusskurs ') + L.geld(kurs, waehrung) + (usd && kursEur ? ', in Euro ' + nf(kursEur) : '') + (live ? ', Stand ' + esc(L.zeit(p.kurs_zeit)) : ' vom ' + esc(L.datum(m.tag))) : 'Noch kein Kurs') + '</p>';
@@ -534,7 +587,8 @@
         '<div><dt>Einstand' + (usd ? ' in Euro' : '') + '</dt><dd>' + eur(p.einstand) + '</dd></div><div><dt>Break-even' + (usd ? ' in Euro' : '') + '</dt><dd>' + eur(p.breakeven_eur) + '</dd></div>' +
         '<div class="ganz"><dt>Wenn du jetzt verkaufst, nach Spesen' + (kond().depot_einrechnen === false ? '' : ', Depotgebühr') + ' und KESt</dt><dd class="' + cls(p.netto_jetzt_eur) + '">' + eur(p.netto_jetzt_eur, 1) + '</dd></div>' +
         (kauf ? '<div><dt>Im Depot seit</dt><dd>' + esc(L.datum(p.erster_kauf)) + ', ' + Math.max(0, Math.round((jetzt - kauf) / 86400000)) + ' Tage</dd></div>' +
-          '<div><dt>Geplante Haltedauer ' + mon + ' Monate</dt><dd>' + (bis <= jetzt ? 'erreicht am ' : 'bis ') + tagText(bis) + '</dd></div>' : '') + '</dl>' +
+          '<div><dt>Geplante Haltedauer ' + mon + ' Monate</dt><dd>' + (bis <= jetzt ? 'erreicht am ' : 'bis ') + tagText(bis) + '</dd></div>' : '') +
+        (etfSeit(p) !== null && num(p.einstand) > 0 ? '<div class="ganz"><dt>Seit dem ersten Kauf, nur Kurs</dt><dd>Aktie <span class="' + cls(kursEur / num(p.einstand) - 1) + '">' + pct((kursEur / num(p.einstand) - 1) * 100, true, 1) + '</span>, Welt-ETF <span class="' + cls(etfSeit(p)) + '">' + pct(etfSeit(p) * 100, true, 1) + '</span></dd></div>' : '') + '</dl>' +
         (inhaber() ? '<div class="reihe"><button type="button" data-act="order" data-art="verkauf" data-wid="' + esc(p.wertpapier_id) + '">Verkauf eintragen</button><button type="button" data-act="order" data-art="kauf" data-wid="' + esc(p.wertpapier_id) + '">Nachkauf eintragen</button></div>' : '') + '</section>';
     }
 
@@ -560,6 +614,7 @@
           '<div class="korridor-t"><span class="neg">' + pz(h.p10_126) + '</span><span>Mitte ' + pz(h.p50_126, 1) + '</span><span class="pos">' + pz(h.p90_126) + '</span></div>' +
           '<p style="margin:10px 0 0">In 8 von 10 Fällen lag das Ergebnis zwischen ' + pz(h.p10_126) + ' und ' + pz(h.p90_126) + '. ' + v100(h.unter10_126) + ' von 100 lagen mehr als 10 % im Minus.</p>' +
           '<p class="mut" style="margin:8px 0 0">Nach einem Monat: ' + v100(h.plus20) + ' von 100 höher, meist zwischen ' + pz(h.p10_20) + ' und ' + pz(h.p90_20) + '.</p>' +
+          (he ? '<p style="margin:10px 0 0">Zum Vergleich der Welt-ETF seit 2009: ' + v100(he.plus126) + ' von 100 standen höher, meist zwischen ' + pz(he.p10_126) + ' und ' + pz(he.p90_126) + '. ' + v100(he.unter10_126) + ' von 100 lagen mehr als 10 % im Minus.</p>' : '') +
           (hg ? '<p class="mut" style="margin:8px 0 0">Der Markt steht knapp an der Grenze. Läge der ' + esc(ml.name) + (oben ? ' unter' : ' über') + ' seinem Schnitt, wären es ' + v100(hg.plus126) + ' von 100, meist zwischen ' + pz(hg.p10_126) + ' und ' + pz(hg.p90_126) + '.</p>' : '') +
           '<p class="mut" style="margin:8px 0 0">Grundlage: ' + nf(h.n, 0) + ' Fälle seit 2006 (' + (g === 'EU' ? 'europäische Aktien' : 'US-Aktien') + (stufe ? ', ' + STUFE_TEXT[stufe] : '') + ', ' + esc(ml.name) + (oben ? ' über' : ' unter') + ' seinem 200-Tage-Schnitt). In der Liste stehen nur Firmen, die es heute noch gibt, deshalb sind die Zahlen eher zu günstig. Sie sind keine Vorhersage.</p></section>';
       }
@@ -568,6 +623,22 @@
         '<p class="mut" style="margin:10px 0 0">Plus heißt günstiges Zeichen, Minus heißt Warnzeichen. Jedes ist eine Tatsache von heute, keines eine Vorhersage.</p></section>';
     }
 
+    var di = divInfo(sym), kest = num(kond().kest) || 27.5, dHtml;
+    if (di.laedt) dHtml = '';
+    else if (di.fehlt) dHtml = '<section class="card"><h3>Dividende</h3><p class="mut" style="margin:0">Die Dividenden zu dieser Aktie werden noch geladen. Schau in ein paar Minuten wieder her.</p></section>';
+    else if (!di.letzte) dHtml = '<section class="card"><h3>Dividende</h3><p style="margin:0">In den letzten zwei Jahren hat diese Aktie keine Dividende gezahlt.</p></section>';
+    else {
+      var land = /\.VI$/.test(sym) ? '' : usd && sym.indexOf('.') < 0 && (!m || m.region === 'USA') ? 'Bei US-Aktien bleiben 15 % in den USA und 12,5 % in Österreich, zusammen wieder ' + nf(kest, 1) + ' %.'
+        : /\.DE$/.test(sym) ? 'Deutschland zieht zuerst rund 26,4 % ab, dazu kommen 12,5 % in Österreich. Den Teil über 15 % kannst du dir in Deutschland zurückholen, dann bleiben es ' + nf(kest, 1) + ' %.'
+        : 'Bei ausländischen Aktien zieht das Land der Firma zuerst seine Quellensteuer ab. Bis 15 % rechnet die Bank an, was darüber liegt, musst du dir dort zurückholen.';
+      var jahrEur = hatBestand && di.summe > 0 ? num(p.stueck) * di.summe / (usd ? (fx > 0 ? fx : NaN) : 1) : NaN;
+      dHtml = '<section class="card"><h3>Dividende</h3><dl class="kv">' +
+        (di.summe > 0 ? '<div><dt>Letzte 12 Monate je Aktie</dt><dd>' + L.geld(di.summe, waehrung) + (di.anzahl > 1 ? ' <span class="mut">in ' + di.anzahl + ' Zahlungen</span>' : '') + '</dd></div><div><dt>Auf den heutigen Kurs</dt><dd>' + (kurs > 0 ? pct(di.summe / kurs * 100, false, 1) : '') + '</dd></div>' : '<div class="ganz"><dt>Letzte 12 Monate</dt><dd>keine Dividende</dd></div>') +
+        '<div><dt>Zuletzt gezahlt</dt><dd>' + esc(L.datum(di.letzte.tag)) + ', ' + L.geld(di.letzte.betrag, waehrung) + '</dd></div>' +
+        (di.naechste ? '<div><dt>Nächste voraussichtlich</dt><dd>' + monatText(di.naechste.tag) + ', ca. ' + L.geld(di.naechste.betrag, waehrung) + '</dd></div>' : '') +
+        (isFinite(jahrEur) ? '<div class="ganz"><dt>Bei deinen ' + nf(p.stueck, num(p.stueck) % 1 ? 2 : 0) + ' Stück in 12 Monaten, wenn sie gleich bleibt</dt><dd>' + eur(jahrEur) + ' brutto, nach ' + nf(kest, 1) + ' % Steuer rund ' + eur(jahrEur * (1 - kest / 100)) + '</dd></div>' : '') + '</dl>' +
+        '<p class="mut" style="margin:10px 0 0">' + (di.naechste ? 'Die nächste Dividende ist eine Schätzung aus dem Vorjahr. Betrag und Termin stehen erst fest, wenn die Firma sie beschließt. ' : '') + land + '</p></section>';
+    }
     var bekannt = !!p && (hatBestand || p.beobachten), verk = new Date(jetzt); verk.setMonth(verk.getMonth() + mon);
     S.prc = kursEur > 0 ? { kursEur: kursEur, boerse: (p && PLATZ[p.boerse] ? p.boerse : boerseVon(sym, waehrung)), h: h, usd: usd, mon: mon, neuesJahr: verk.getFullYear() !== jetzt.getFullYear(),
       fremd: !(p && PLATZ[p.boerse]) && !usd && !/\.(VI|DE)$/.test(sym) } : null;
@@ -577,7 +648,7 @@
         posHtml + zHtml + hHtml +
         (S.prc ? '<section class="card"><h3>' + (hatBestand ? 'Nachkauf durchrechnen' : 'Kauf durchrechnen') + '</h3><label for="p-betrag">Betrag €<input id="p-betrag" type="number" min="0" step="100" inputmode="decimal" value="' + esc(S.pr.betrag) + '"></label>' +
           '<div class="betraege">' + [1000, 2000, 5000, 10000, 20000].map(function (x) { return '<button type="button" data-pbetrag="' + x + '">' + nf(x, 0) + '</button>'; }).join('') + '</div><div id="p-aus" aria-live="polite"></div></section>' : '') +
-        lageHtml + mlHtml +
+        dHtml + lageHtml + mlHtml +
         (m && inhaber() && !bekannt ? '<div class="reihe"><button type="button" data-act="markt-beob" data-symbol="' + esc(sym) + '">Auf die Beobachtungsliste</button></div><p class="mut" style="margin:8px 0 0">Dort bekommst du laufende Kurse und kannst Warnungen setzen.</p>' : '') +
         '<p class="note">Das Lagebild zeigt, was in ähnlicher Lage früher geschah, und rechnet die Kosten. Es ist keine Empfehlung und keine Anlageberatung.</p>',
       nach: pruefAus
