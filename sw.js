@@ -3,7 +3,7 @@
    2. Eine in George geteilte Abrechnung (PDF) wird angenommen und an die App weitergereicht.
    3. Mitteilungen aufs Handy anzeigen und beim Antippen die App öffnen.
    Kurse und Depotdaten werden nie zwischengespeichert: lieber keine Zahl als eine alte. */
-const HUELLE = 'aktien-huelle-1';
+const HUELLE = 'aktien-huelle-2';
 const GETEILT = 'aktien-geteilt';
 
 self.addEventListener('install', () => self.skipWaiting());
