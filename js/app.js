@@ -3,7 +3,7 @@
    Wer nur Lesezugriff hat, sieht alles, kann aber nichts ändern; das sichert die Datenbank ab, nicht diese Datei. */
 (function () {
   'use strict';
-  var VERSION = '2';
+  var VERSION = '3';
   var CFG = window.AKTIEN_CONFIG, sb = window.supabase.createClient(CFG.url, CFG.key);
   var nf = L.nf, eur = L.eur, pct = L.pct, cls = L.cls, esc = L.esc, num = L.num;
   var BOERSEN = { WIEN: 'Wien', XETRA: 'Xetra', NYSE: 'NYSE', NASDAQ: 'NASDAQ', SONST: 'Andere Börse' };
@@ -348,9 +348,11 @@
     if (S.marktLaedt) return;
     S.marktLaedt = true;
     try {
-      var r = await Promise.all([q(sb.from('markt').select('symbol,name,region,sektor,waehrung,herkunft,aufgenommen').neq('region', 'Index').limit(1000)), q(sb.from('markt_stand').select('*').limit(1000))]);
+      var r = await Promise.all([q(sb.from('markt').select('symbol,name,region,sektor,waehrung,herkunft,aufgenommen').neq('region', 'Index').limit(1000)), q(sb.from('markt_stand').select('*').limit(1000)),
+        q(sb.from('hinweise').select('*').order('tag', { ascending: false }).limit(300)).catch(function () { return []; })]);
       var st = {}; r[1].forEach(function (x) { st[x.symbol] = x; });
       S.markt = r[0].map(function (m) { return Object.assign({}, m, st[m.symbol] || {}); }).filter(function (m) { return m.tag; });
+      S.hinweise = r[2] || [];
     } catch (e) { S.markt = []; toast('Die Marktdaten konnten nicht geladen werden: ' + meldung(e)); }
     S.marktLaedt = false;
     if (S.view === 'markt' || S.view === 'pruefen') render();
@@ -358,6 +360,31 @@
   /* Kopfzeile einer Aktie in den Marktlisten: Antippen führt zum Lagebild */
   function aktieKopf(m, v) {
     return '<button type="button" class="nackt z1" data-act="pruefen" data-symbol="' + esc(m.symbol) + '"><b>' + esc(m.name || m.symbol) + '</b><span class="nw ' + (hat(v) ? cls(v) : 'mut') + '"><b>' + (hat(v) ? pct(v * 100, true, 1) : 'zu neu') + '</b></span></button>';
+  }
+  /* Hinweise "stark gestiegen" und was danach daraus wurde (Probelauf ohne Geld).
+     Vergleichswerte aus der Rückrechnung über 20 Jahre (3.868 Fälle, Stand 30.11.2026). */
+  var LANG20 = { hoeher: 53, ab15: 14, minus15: 8 };
+  function hinweisKarte() {
+    var mk = {}; (S.markt || []).forEach(function (m) { mk[m.symbol] = m; });
+    var alle = (S.hinweise || []).filter(function (h) { return mk[h.symbol]; });
+    if (!alle.length) return '';
+    var zeile = function (h) {
+      var m = mk[h.symbol], seit = h.start_kurs && m.kurs ? (num(m.kurs) / num(h.start_kurs) - 1) * 100 : null;
+      return '<div class="aktie">' + aktieKopf(m, h.m21) + '<div class="z2"><span class="mut">' + (h.start_tag ? 'Meldung am ' + esc(L.datum(h.start_tag).slice(0, 6)) + ' bei ' + L.geld(h.start_kurs, m.waehrung) + (seit === null ? '' : ', seither <b class="' + cls(seit) + ' nw">' + pct(seit, true, 1) + '</b>') : 'Neu nach dem Schlusskurs vom ' + esc(L.datum(h.tag).slice(0, 6)) + ' bei ' + L.geld(h.kurs, m.waehrung)) + '</span></div></div>';
+    };
+    var stat = function (feld, vgl) {
+      var a = alle.filter(function (h) { return hat(h[feld]); }); if (!a.length) return null;
+      var sum = function (f) { return a.reduce(function (x, h) { return x + num(h[f]); }, 0) / a.length * 100; };
+      return { n: a.length, hoeher: a.filter(function (h) { return h[feld] > 0; }).length, mittel: sum(feld), alle: sum(vgl) };
+    };
+    var s5 = stat('nach5', 'alle5'), s20 = stat('nach20', 'alle20'), erste = alle[alle.length - 1].tag;
+    var tz = function (t, x) { return x ? '<tr><td>' + t + '</td><td>' + x.hoeher + ' von ' + x.n + '</td><td class="' + cls(x.mittel) + '"><b>' + pct(x.mittel, true, 1) + '</b></td><td>' + pct(x.alle, true, 1) + '</td></tr>' : ''; };
+    return '<section class="card"><h3>Stark gestiegen</h3><p class="mut" style="margin:-4px 0 6px">25 % oder mehr in einem Monat. Ein Hinweis zum Ansehen, kein Kaufsignal.</p>' +
+      alle.slice(0, 5).map(zeile).join('') +
+      (alle.length > 5 ? '<details class="mehr" data-offen="hinw"' + (S.offen.hinw ? ' open' : '') + '><summary>Alle ' + alle.length + ' seit ' + esc(L.datum(erste)) + '</summary>' + alle.slice(5).map(zeile).join('') + '</details>' : '') +
+      (s5 ? '<h4>Probelauf: Was wurde daraus?</h4><div class="rollen"><table class="probe"><thead><tr><th>Danach</th><th>Höher</th><th>Im Schnitt</th><th>Alle Aktien</th></tr></thead><tbody>' + tz('5 Tage', s5) + tz('20 Tage', s20) + '</tbody></table></div>' +
+        '<p class="mut" style="margin:8px 0 0">Gemessen in Handelstagen ab dem Schlusskurs des Tages, an dem die Meldung kommt. „Alle Aktien“ ist der Durchschnitt der Liste im selben Zeitraum. ' +
+        'Zum Vergleich aus 20 Jahren: Nach 20 Tagen standen ' + LANG20.hoeher + ' von 100 höher, ' + LANG20.ab15 + ' von 100 schafften 15 % oder mehr, ' + LANG20.minus15 + ' von 100 verloren 15 % oder mehr.</p>' : '') + '</section>';
   }
   function vMarkt() {
     var o = S.mk, kopf = '<h1>Markt</h1><p>Wie sich die Bereiche entwickelt haben.</p>';
@@ -380,10 +407,11 @@
       band: kopf,
       main: '<section class="card"><p class="feld">Zeitraum</p>' + seg('zeit', ZEITRAUM, o.zeit, 'Zeitraum') +
         '<p class="feld mt">Börsen</p>' + seg('gruppe', { alle: 'Alle', eu: 'Europa', us: 'USA' }, o.gruppe, 'Börsen') + '</section>' +
-        (neue.length ? '<section class="card"><h3>Neu in der Liste</h3>' + neue.map(function (m) {
+        hinweisKarte() +
+        (neue.length ? '<section class="card"><details data-offen="neu"' + (S.offen.neu ? ' open' : '') + '><summary><h3>Neu in der Liste</h3> <span class="mut">' + neue.length + ' Aktien</span></summary><div style="margin-top:10px">' + neue.map(function (m) {
           return '<div class="aktie">' + aktieKopf(m, m[o.zeit]) +
             '<div class="z2"><span class="mut">' + esc(m.sektor) + ', ' + (m.herkunft === 'neu' ? 'neu an der Börse' : 'fiel mit hohem Umsatz oder starkem Tagesgewinn auf') + '</span></div></div>';
-        }).join('') + '<p class="mut" style="margin:6px 0 0">Die Zahl rechts ist die Veränderung über ' + ZEITRAUM[o.zeit] + '. Tipp eine Aktie an, um ihr Lagebild zu sehen. Aufgenommen heißt nur: Die Aktie wird ab jetzt mitverfolgt.</p></section>' : '') +
+        }).join('') + '<p class="mut" style="margin:6px 0 0">Die Zahl rechts ist die Veränderung über ' + ZEITRAUM[o.zeit] + '. Tipp eine Aktie an, um ihr Lagebild zu sehen. Aufgenommen heißt nur: Die Aktie wird ab jetzt mitverfolgt.</p></div></details></section>' : '') +
         '<section class="card"><h3>Bereiche, ' + ZEITRAUM[o.zeit] + '</h3>' + (zeilen.length ? zeilen.map(function (z) {
           var offen = o.offen === z.name, w = Math.abs(z.mitte) / max * 50;
           return '<button type="button" class="bereich" data-sektor="' + esc(z.name) + '" aria-expanded="' + offen + '">' +

@@ -240,3 +240,8 @@ a.zurueck { display: inline-block; margin-bottom: 10px; color: #d4ebea; font-siz
 .aktie button.nackt.z1 { min-height: 34px; }
 .aktie .z2:not(:has(button)) { min-height: 0; padding-bottom: 6px; }
 .card > h3 + .aktie { border-top: 0; padding-top: 0; }
+/* Hinweise "stark gestiegen" und Probelauf */
+table.probe { margin-top: 6px; }
+table.probe th, table.probe td { padding: 8px 4px; }
+.card > details > summary h3 { display: inline; }
+.card > p.mut + .aktie { border-top: 0; }
