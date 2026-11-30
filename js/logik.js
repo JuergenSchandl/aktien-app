@@ -37,7 +37,7 @@
 
   /* Gedachter Kauf und späterer Verkauf: Kosten, nötiger Anstieg, was vom Gewinn bleibt */
   L.rechner = function (o) {
-    var k = o.k, A = Math.max(0, L.num(o.betrag)), nb = o.genutzt + 1, ns = o.genutzt + 2;
+    var k = o.k, A = Math.max(0, L.num(o.betrag)), nb = o.genutzt + 1, ns = o.ns || o.genutzt + 2;   /* o.ns: der Verkauf fällt in ein neues Jahr und zählt dort */
     var kauf = L.order(A, o.boerse, nb, k);
     var dep = k.depot_einrechnen === false ? 0 : (L.depotMonat(o.depotwert + A, k) - L.depotMonat(o.depotwert, k)) * o.wochen * 7 / 30.4375;
     var netto = function (g) { var V = A * (1 + g); return V - A - kauf - L.order(V, o.boerse, ns, k) - dep - Math.max(0, V - A) * k.kest / 100; };

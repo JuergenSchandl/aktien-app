@@ -2,6 +2,8 @@
 
 Private App für ein Wertpapierdepot: Depotstand mit laufenden Kursen, Break-even nach Spesen und KESt, Spesenrechner und Kurswarnungen aufs Handy.
 
+Unter „Prüfen“ gibt es zu jeder Aktie der Marktliste ein Lagebild: was auffällt, was in 20 Jahren in ähnlicher Lage geschah, und was Kauf und Verkauf kosten. Die App zeigt Tatsachen und Häufigkeiten, sie gibt keine Empfehlung.
+
 Die App rechnet und warnt. Sie ist keine Anlageberatung und gibt keine Kauf- oder Verkaufsempfehlungen.
 
 ## Aufbau

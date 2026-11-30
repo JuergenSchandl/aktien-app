@@ -201,3 +201,47 @@ dialog.blatt h2 { font: 700 22px/1.2 var(--serif); margin: 0; }
 @media (min-width: 760px) { .rechner { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; } .rechner .card { margin-block: 14px 0; } }
 @media (max-width: 520px) { .px { text-align: left; width: 100%; } .px b { display: inline; margin-right: 8px; } }
 @media (max-width: 380px) { .zwei, .kv { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- Prüfen: Lagebild zu einer Aktie ---------- */
+button.nackt { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; width: 100%; min-height: 40px; padding: 0; background: none; border: 0; border-radius: 6px; font: inherit; color: inherit; text-align: left; }
+button.nackt > b:first-child, button.nackt > span:first-child > b { color: var(--teal); }
+button.nackt .mut { display: block; font-weight: 400; }
+.eintrag > button.nackt { flex: 1; width: auto; }
+.wahlliste .wahl { align-items: center; padding: 10px 0; border-top: 1px solid var(--rule); border-radius: 0; }
+.wahlliste .wahl:first-child { border-top: 0; }
+#p-treffer .wahl:first-child { margin-top: 8px; }
+.pfeil { color: var(--mut); font-size: 22px; line-height: 1; flex: none; }
+.liste a.zeile > span { color: var(--mut); font-size: 22px; line-height: 1; }
+a.zurueck { display: inline-block; margin-bottom: 10px; color: #d4ebea; font-size: 15px; text-decoration: none; min-height: 28px; }
+.kv.drei { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.skala { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 16px 0 4px; }
+.skala i { height: 10px; border-radius: 3px; background: var(--pan); }
+.skala i.an { background: var(--teal); }
+.skala-t { display: flex; justify-content: space-between; font-size: 13px; color: var(--mut); }
+.von100 { font: 400 clamp(48px, 14vw, 64px)/1 var(--serif); letter-spacing: -.02em; color: var(--teal); white-space: nowrap; margin: 10px 0 4px; }
+.von100 span { font: 600 17px var(--sans); letter-spacing: 0; color: var(--ink); margin-left: 8px; }
+.korridor { position: relative; height: 14px; margin: 18px 0 6px; background: var(--pan); border-radius: 7px; }
+.korridor i { position: absolute; top: 0; bottom: 0; }
+.korridor .minus { background: color-mix(in srgb, var(--red) 34%, transparent); border-radius: 7px 0 0 7px; }
+.korridor .plus { background: color-mix(in srgb, var(--good) 38%, transparent); border-radius: 0 7px 7px 0; }
+.korridor .null { width: 1px; top: -4px; bottom: -4px; background: var(--mut); }
+.korridor .mitte { width: 14px; margin-left: -7px; border-radius: 50%; background: var(--ink); border: 2px solid var(--bg); }
+.korridor-t { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.zeichen { list-style: none; margin: 0; padding: 0; }
+.zeichen li { position: relative; padding: 9px 0 9px 30px; border-top: 1px solid var(--rule); }
+.zeichen li:first-child { border-top: 0; }
+.zeichen li::before { position: absolute; left: 0; top: 10px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font: 700 15px/1 var(--sans); color: var(--bg); }
+.zeichen li.plus::before { content: "+"; background: var(--good); }
+.zeichen li.minus::before { content: "−"; background: var(--red); }
+.status.ab { color: var(--red); }
+.status.ab::before { opacity: 1; }
+.status.kippe::before { background: none; border: 2px solid currentColor; width: 4px; height: 4px; opacity: 1; }
+@media (max-width: 380px) { .kv.drei { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.aktie button.nackt.z1 { min-height: 34px; }
+.aktie .z2:not(:has(button)) { min-height: 0; padding-bottom: 6px; }
+.card > h3 + .aktie { border-top: 0; padding-top: 0; }
+/* Hinweise "stark gestiegen" und Probelauf */
+table.probe { margin-top: 6px; }
+table.probe th, table.probe td { padding: 8px 4px; }
+.card > details > summary h3 { display: inline; }
+.card > p.mut + .aktie { border-top: 0; }
