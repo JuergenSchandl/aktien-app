@@ -245,3 +245,31 @@ table.probe { margin-top: 6px; }
 table.probe th, table.probe td { padding: 8px 4px; }
 .card > details > summary h3 { display: inline; }
 .card > p.mut + .aktie { border-top: 0; }
+
+/* ---------- Lagebild: Blickrichtung, Kursverlauf, Rückfrage ---------- */
+.seg.modus { margin: 16px 0 0; }
+.zeitwahl { margin: 10px 0 0; }
+.zeitwahl button { font-size: 14px; min-height: 38px; }
+.kinfo { margin: 14px 0 8px; min-height: 1.5em; font-variant-numeric: tabular-nums; }
+.kurve { position: relative; height: 180px; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+.kurve.leer { display: grid; place-items: center; background: var(--pan); border-radius: 8px; cursor: default; }
+.kurve svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.kurve .linie { fill: none; stroke: var(--teal); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.kurve .flaeche { fill: color-mix(in srgb, var(--teal) 9%, transparent); stroke: none; }
+.kurve .kauf { stroke: var(--ink); stroke-opacity: .55; stroke-width: 1.4; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+.kurve .kaufdatum { stroke: var(--ink); stroke-opacity: .3; stroke-width: 1; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }
+.kmarke { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: var(--bg); border: 2px solid var(--teal); }
+.kstrich { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink); opacity: .35; }
+.kpunkt { position: absolute; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; border-radius: 50%; background: var(--teal); border: 2px solid var(--bg); box-shadow: 0 0 0 1px var(--teal); }
+.kstrich[hidden], .kpunkt[hidden] { display: none; }
+.kurve-t { display: flex; justify-content: space-between; font-size: 13px; color: var(--mut); margin-top: 6px; }
+.kleg { display: flex; gap: 8px; align-items: baseline; margin: 10px 0 0; }
+.leg-kauf { flex: none; width: 24px; height: 4px; align-self: center; }
+.leg-kauf path { stroke: var(--ink); stroke-opacity: .6; stroke-width: 2; stroke-dasharray: 5 4; }
+fieldset.felder { border: 0; margin: 0; padding: 0; min-width: 0; }
+fieldset.felder[disabled] { opacity: .55; }
+.frage { margin-top: 14px; padding: 14px 16px; border-radius: 12px; background: color-mix(in srgb, var(--teal) 8%, var(--bg)); border: 1px solid color-mix(in srgb, var(--teal) 30%, transparent); }
+.frage p { margin: 0 0 8px; }
+.frage .reihe { margin-top: 10px; }
+.card > h3 + h4 { margin-top: 6px; }
+@media (prefers-reduced-motion: no-preference) { .kpunkt, .kstrich { transition: left .04s linear; } }
