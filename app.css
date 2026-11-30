@@ -273,3 +273,8 @@ fieldset.felder[disabled] { opacity: .55; }
 .frage .reihe { margin-top: 10px; }
 .card > h3 + h4 { margin-top: 6px; }
 @media (prefers-reduced-motion: no-preference) { .kpunkt, .kstrich { transition: left .04s linear; } }
+/* Depotkarte: Zeitraum der Kurve */
+.zeitwahl.klein { margin: 14px 0 0; }
+.zeitwahl.klein button { min-height: 34px; font-size: 14px; }
+.zeitwahl.klein + .spark { margin-top: 8px; }
+.kleg span { min-width: 0; }
