@@ -278,3 +278,14 @@ fieldset.felder[disabled] { opacity: .55; }
 .zeitwahl.klein button { min-height: 34px; font-size: 14px; }
 .zeitwahl.klein + .spark { margin-top: 8px; }
 .kleg span { min-width: 0; }
+
+/* ---------- Termine „Aufpassen“ ---------- */
+.aufpassen { margin: 14px 0 0; padding: 10px 14px; border-radius: 10px; background: color-mix(in srgb, var(--teal) 8%, var(--bg)); border-left: 3px solid var(--teal); line-height: 1.45; }
+.nackt-link { background: none; border: 0; padding: 0; font: inherit; color: var(--teal); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.termin { padding: 12px 0; border-top: 1px solid var(--rule); }
+.card > h3 + .termin, .card > h4 + .termin { border-top: 0; padding-top: 4px; }
+.termin .tkopf { margin: 0 0 6px; }
+.termin .tfuss { margin: 6px 0 0; font-size: 14px; }
+.zitat { display: block; font-size: 14px; color: var(--mut); font-style: italic; quotes: "„" "“"; }
+.zitat::before { content: open-quote; } .zitat::after { content: close-quote; }
+a.quelle { color: var(--teal); }

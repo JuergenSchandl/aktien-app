@@ -3,7 +3,7 @@
    Wer nur Lesezugriff hat, sieht alles, kann aber nichts ändern; das sichert die Datenbank ab, nicht diese Datei. */
 (function () {
   'use strict';
-  var VERSION = '6';
+  var VERSION = '7';
   var CFG = window.AKTIEN_CONFIG, sb = window.supabase.createClient(CFG.url, CFG.key);
   var nf = L.nf, eur = L.eur, pct = L.pct, cls = L.cls, esc = L.esc, num = L.num;
   var BOERSEN = { WIEN: 'Wien', XETRA: 'Xetra', NYSE: 'NYSE', NASDAQ: 'NASDAQ', SONST: 'Andere Börse' };
@@ -196,13 +196,88 @@
     return a && num(a.schluss) > 0 ? num(S.etf.jetzt.schluss) / num(a.schluss) - 1 : null;
   }
 
+  /* ---------- Termine „Aufpassen“: FDA-Entscheidungen und angekündigte Studiendaten ---------- */
+  async function termineLaden() {
+    if (S.termine || S.termineLaedt) return;
+    S.termineLaedt = true;
+    try { S.termine = await q(sb.from('termine').select('symbol,art,tag,von,bis,fenster,text,quelle,mitteilung_vom').gte('bis', isoVor(400)).order('von').limit(1000)); }
+    catch (e) { S.termine = []; }
+    S.termineLaedt = false;
+    if (S.view === 'depot' || S.view === 'markt' || S.view === 'pruefen') render();
+  }
+  function tageBis(iso) { return Math.round((new Date(iso + 'T12:00:00') - new Date(L.heute() + 'T12:00:00')) / 86400000); }
+  function inTagen(n) { return n === 0 ? 'heute' : n === 1 ? 'morgen' : 'in ' + n + ' Tagen'; }
+  function tagKurz(iso) { return L.datum(iso).slice(0, 6); }
+  function termineFuer(sym) { return (S.termine || []).filter(function (t) { return t.symbol === sym; }); }
+  function naechsteFda(sym, bisTage) { return termineFuer(sym).filter(function (t) { var n = t.art === 'fda' ? tageBis(t.tag) : -1; return n >= 0 && n <= bisTage; })[0] || null; }
+  function offeneDaten(sym, vorlauf) { var h = L.heute(), ab = isoVor(-vorlauf); return termineFuer(sym).filter(function (t) { return t.art === 'daten' && t.bis >= h && t.von <= ab; }); }
+  function zitat(t) { var s = String(t.text || ''); return '<q class="zitat" lang="en">' + esc(s.length > 230 ? s.slice(0, 227).replace(/\s+\S*$/, '') + ' …' : s) + '</q>'; }
+  function quelleLink(t) { return '<a class="quelle" href="' + esc(t.quelle) + '" target="_blank" rel="noopener">Mitteilung vom ' + esc(L.datum(t.mitteilung_vom)) + '</a>'; }
+  /* Kursbewegung rund um einen vergangenen Termin: letzter Schluss davor gegen den zweiten Handelstag ab dem Termin */
+  function reaktion(sym, tag) {
+    var kd = S.kurve[sym]; if (!kd || !kd.rows || !kd.rows.length) return null;
+    var r = kd.rows, i = -1;
+    for (var j = 0; j < r.length; j++) { if (r[j].tag >= tag) { i = j; break; } }
+    if (i <= 0) return null;
+    return r[Math.min(i + 1, r.length - 1)].k / r[i - 1].k - 1;
+  }
+  /* Kurzer Hinweis in der Depotkarte */
+  function aufpassenZeile(sym) {
+    var f = naechsteFda(sym, 14), d = offeneDaten(sym, 30)[0], teile = [];
+    if (f) teile.push('FDA-Entscheidung ' + inTagen(tageBis(f.tag)) + (tageBis(f.tag) > 1 ? ' (' + tagKurz(f.tag) + ')' : ''));
+    if (d) teile.push('Studiendaten angekündigt für ' + esc(d.fenster));
+    if (!teile.length) return '';
+    return '<p class="aufpassen"><b>Aufpassen:</b> ' + teile.join('. ') + '. Der Kurs kann danach stark steigen oder fallen. <button type="button" class="nackt-link" data-act="pruefen" data-symbol="' + esc(sym) + '">Mehr im Lagebild</button></p>';
+  }
+  /* Karte im Lagebild */
+  function terminKarte(sym, m) {
+    if (!S.termine) return '';
+    var alle = termineFuer(sym), h = L.heute();
+    var fdaNeu = alle.filter(function (t) { return t.art === 'fda' && t.tag >= h; });
+    var daten = alle.filter(function (t) { return t.art === 'daten' && t.bis >= h; });
+    var fdaAlt = alle.filter(function (t) { return t.art === 'fda' && t.tag < h; }).reverse();
+    if (!alle.length) return m && m.sektor === 'Gesundheit' ? '<section class="card"><h3>Termine</h3><p class="mut" style="margin:0">Keine FDA-Termine und keine angekündigten Studiendaten gefunden. Die Termine kommen aus den Pflichtmitteilungen an die US-Börsenaufsicht; Firmen, die dort nicht melden (etwa Bayer oder Merck KGaA), fehlen.</p></section>' : '';
+    var zeile = function (kopf, t, extra) { return '<div class="termin"><p class="tkopf">' + kopf + '</p>' + zitat(t) + '<p class="tfuss">' + quelleLink(t) + (extra || '') + '</p></div>'; };
+    return '<section class="card"><h3>Termine</h3>' +
+      fdaNeu.map(function (t) { return zeile('<b>FDA-Entscheidung am ' + esc(L.datum(t.tag)) + '</b> <span class="mut nw">' + inTagen(tageBis(t.tag)) + '</span>', t); }).join('') +
+      daten.map(function (t) { return zeile('<b>Studiendaten angekündigt: ' + esc(t.fenster) + '</b>' + (t.von <= h ? ' <span class="mut nw">läuft</span>' : ''), t); }).join('') +
+      (fdaAlt.length ? '<h4>Frühere FDA-Termine</h4>' + fdaAlt.map(function (t) {
+        var r = reaktion(sym, t.tag);
+        return zeile('<b>' + esc(L.datum(t.tag)) + '</b>' + (r === null ? '' : ' <span class="mut">Kurs in den zwei Handelstagen danach</span> <b class="' + cls(r) + ' nw">' + pct(r * 100, true, 1) + '</b>'), t);
+      }).join('') : '') +
+      '<p class="mut" style="margin:12px 0 0">Aus den Pflichtmitteilungen der Firma an die US-Börsenaufsicht, im Original englisch. Die FDA entscheidet oft auch einen Tag früher oder später. Studiendaten kommen irgendwann im angekündigten Zeitraum, manchmal später. Wie sie ausfallen, weiß vorher niemand.</p></section>';
+  }
+  /* Karte im Markt: alle bekannten Termine der nächsten Monate */
+  function termineMarktKarte() {
+    if (!S.termine) { termineLaden(); return ''; }
+    var h = L.heute(), mk = {}; (S.markt || []).forEach(function (m) { mk[m.symbol] = m; });
+    var name = function (sym) { return (mk[sym] && mk[sym].name) || ((S.pos.find(function (p) { return p.symbol === sym; }) || {}).name) || sym; };
+    var fda = S.termine.filter(function (t) { return t.art === 'fda' && t.tag >= h && tageBis(t.tag) <= 120; }).sort(function (a, b) { return a.tag < b.tag ? -1 : 1; });
+    var daten = S.termine.filter(function (t) { return t.art === 'daten' && t.bis >= h && t.von <= isoVor(-183); }).sort(function (a, b) { return a.von < b.von ? -1 : a.von > b.von ? 1 : a.bis < b.bis ? -1 : 1; });
+    var zeile = function (t, rechts, unter) {
+      return '<div class="aktie"><button type="button" class="nackt z1" data-act="pruefen" data-symbol="' + esc(t.symbol) + '"><b>' + esc(name(t.symbol)) + '</b><span class="nw">' + rechts + '</span></button><div class="z2"><span class="mut">' + unter + '</span></div></div>';
+    };
+    var jeAktie = {}, reihe = [];
+    daten.forEach(function (t) { if (!jeAktie[t.symbol]) { jeAktie[t.symbol] = []; reihe.push(t); } jeAktie[t.symbol].push(t); });
+    var dz = reihe.map(function (t) {
+      var f = jeAktie[t.symbol];
+      return zeile(t, esc(t.fenster), 'Studiendaten angekündigt' + (t.von <= h ? ', Zeitraum läuft' : '') + (f.length > 1 ? '. Danach: ' + f.slice(1).map(function (x) { return esc(x.fenster); }).join(', ') : ''));
+    });
+    return '<section class="card"><h3>Termine</h3><p class="mut" style="margin:-4px 0 6px">FDA-Entscheidungen und angekündigte Studiendaten. Danach kann der Kurs stark steigen oder fallen.</p>' +
+      (fda.length ? '<h4>FDA-Entscheidungen</h4>' + fda.map(function (t) { return zeile(t, '<b>' + tagKurz(t.tag) + '</b>', inTagen(tageBis(t.tag))); }).join('') : '<p class="mut" style="margin:8px 0">In den nächsten vier Monaten ist keine FDA-Entscheidung bekannt.</p>') +
+      (dz.length ? '<h4>Studiendaten, nächste 6 Monate</h4>' + dz.slice(0, 5).join('') +
+        (dz.length > 5 ? '<details class="mehr" data-offen="termine"' + (S.offen.termine ? ' open' : '') + '><summary>Weitere ' + (dz.length - 5) + ' anzeigen</summary>' + dz.slice(5).join('') + '</details>' : '') : '') +
+      '<p class="mut" style="margin:10px 0 0">Aus den Pflichtmitteilungen an die US-Börsenaufsicht. Firmen, die dort nicht melden, fehlen. Für Aktien in deinem Depot und auf der Beobachtungsliste kommt am Vortag und am Tag einer FDA-Entscheidung eine Mitteilung.</p></section>';
+  }
+
   /* ---------- Depot ---------- */
   function karte(p) {
     var id = esc(p.wertpapier_id), ke = num(p.kurs_eur), hatKurs = p.kurs !== null && p.kurs !== undefined, kz = S.kz[p.symbol] || {};
     var tag = hatKurs && num(p.vortag_eur) ? (ke / num(p.vortag_eur) - 1) * 100 : null, be = num(p.breakeven_eur), abst = be && ke ? (be / ke - 1) * 100 : null;
     var kopf = '<div class="hd"><div><h2>' + esc(p.name) + '</h2><div class="mut">' + [esc(p.isin), nf(p.stueck, num(p.stueck) % 1 ? 2 : 0) + ' Stück', esc(platzStand(p))].filter(Boolean).join(', ') + '</div></div>' +
       '<div class="px">' + (hatKurs ? '<b>' + L.geld(p.kurs, p.waehrung) + '</b><span class="mut">' + (p.waehrung === 'USD' ? 'in Euro ' + nf(ke) + ', ' : '') + (tag === null ? '' : '<span class="' + cls(tag) + '">' + pct(tag) + '</span> heute, ') + 'Stand ' + esc(L.zeit(p.kurs_zeit)) + '</span>' : '<span class="mut">Noch kein Kurs</span>') + '</div></div>';
-    if (!hatKurs) return '<article class="card">' + kopf + '</article>';
+    if (!hatKurs) return '<article class="card">' + kopf + aufpassenZeile(p.symbol) + '</article>';
+    kopf += aufpassenZeile(p.symbol);
     var sigma = num(kz.sigma_tag), s200 = num(kz.schnitt200);
     return '<article class="card">' + kopf +
       (function () {
@@ -235,7 +310,7 @@
   }
   function vDepot() {
     var s = summen(), pos = bestand(), alt = veraltet(), tag = s.vortag ? s.heute / s.vortag * 100 : null;
-    divLaden(pos.map(function (p) { return p.symbol; })); etfLaden();
+    divLaden(pos.map(function (p) { return p.symbol; })); etfLaden(); termineLaden();
     var ev = pos.length && pos.every(function (p) { return etfSeit(p) !== null && num(p.kaufwert_eur) > 0; }) ? pos.reduce(function (a, p) { a.k += num(p.kaufwert_eur); a.w += num(p.wert_eur); a.e += num(p.kaufwert_eur) * (1 + etfSeit(p)); return a; }, { k: 0, w: 0, e: 0 }) : null;
     var beob = S.pos.filter(function (p) { return !(num(p.stueck) > 0) && p.beobachten; });
     var meine = {}; S.pos.forEach(function (p) { if ((num(p.stueck) > 0 || p.beobachten) && PLATZ[p.boerse]) meine[PLATZ[p.boerse]] = true; });
@@ -464,6 +539,7 @@
       band: kopf,
       main: '<section class="card"><p class="feld">Zeitraum</p>' + seg('zeit', ZEITRAUM, o.zeit, 'Zeitraum') +
         '<p class="feld mt">Börsen</p>' + seg('gruppe', { alle: 'Alle', eu: 'Europa', us: 'USA' }, o.gruppe, 'Börsen') + '</section>' +
+        termineMarktKarte() +
         hinweisKarte() +
         (neue.length ? '<section class="card"><details data-offen="neu"' + (S.offen.neu ? ' open' : '') + '><summary><h3>Neu in der Liste</h3> <span class="mut">' + neue.length + ' Aktien</span></summary><div style="margin-top:10px">' + neue.map(function (m) {
           return '<div class="aktie">' + aktieKopf(m, m[o.zeit]) +
@@ -685,7 +761,7 @@
     if (!S.lage) lageLaden();
     var sym = S.pr.symbol;
     if (!sym) return pruefStart();
-    divLaden([sym]); etfLaden();
+    divLaden([sym]); etfLaden(); termineLaden();
     var zurueck = '<a class="zurueck" href="#pruefen">‹ Andere Aktie</a>', p = S.pos.find(function (x) { return x.symbol === sym; }) || null;
     if (!S.markt || !S.lage) return { band: zurueck + '<h1>' + esc(p ? p.name : sym) + '</h1>', main: '<p class="lade" style="padding-top:60px">Lade …</p>' };
     var m = S.markt.find(function (x) { return x.symbol === sym; }) || null;
@@ -781,7 +857,7 @@
       band: band,
       main: (hatBestand ? '<div class="seg modus" role="group" aria-label="Was willst du prüfen?"><button type="button" data-pmodus="verkauf" aria-pressed="' + vk + '">Verkaufen</button><button type="button" data-pmodus="kauf" aria-pressed="' + !vk + '">Nachkaufen</button></div>' : '') +
         (!m ? '<p class="hinweis">Für diese Aktie gibt es noch kein Lagebild, weil sie nicht in der Marktliste steht. Position und Kosten siehst du trotzdem.</p>' : '') +
-        kurveKarte(sym, p, waehrung, kurs, live) + posHtml + zHtml +
+        kurveKarte(sym, p, waehrung, kurs, live) + posHtml + zHtml + terminKarte(sym, m) +
         (vk && kursEur > 0 ? verkaufKarte(p, kursEur, h, monRest) + hHtml : hHtml + kaufRechnen) +
         dHtml + lageHtml + mlHtml +
         (m && inhaber() && !bekannt ? '<div class="reihe"><button type="button" data-act="markt-beob" data-symbol="' + esc(sym) + '">Auf die Beobachtungsliste</button></div><p class="mut" style="margin:8px 0 0">Dort bekommst du laufende Kurse und kannst Warnungen setzen.</p>' : '') +
