@@ -3,7 +3,7 @@
    Wer nur Lesezugriff hat, sieht alles, kann aber nichts ändern; das sichert die Datenbank ab, nicht diese Datei. */
 (function () {
   'use strict';
-  var VERSION = '8';
+  var VERSION = '9';
   var CFG = window.AKTIEN_CONFIG, sb = window.supabase.createClient(CFG.url, CFG.key);
   var nf = L.nf, eur = L.eur, pct = L.pct, cls = L.cls, esc = L.esc, num = L.num;
   var BOERSEN = { WIEN: 'Wien', XETRA: 'Xetra', NYSE: 'NYSE', NASDAQ: 'NASDAQ', SONST: 'Andere Börse' };
@@ -441,6 +441,47 @@
     ['Depotführung', [['depot_pct', '% pro Monat vom Depotwert'], ['depot_min', 'Mindestens € pro Monat'], ['ust', 'Umsatzsteuer %']], ''],
     ['Steuer', [['kest', 'KESt %']], 'Spesen und Depotgebühr senken die KESt nicht: Im Privatvermögen zählt nur die Differenz zwischen Kauf- und Verkaufskurs.']
   ];
+
+  /* ---------- Logbuch: Wie oft lag die App richtig? (public.logbuch_bericht) ---------- */
+  async function logbuchLaden() {
+    if (S.logbuchLaedt || (S.logbuch && Date.now() - S.logbuch.geholt < 600000)) return;
+    S.logbuchLaedt = true;
+    try { var r = await sb.rpc('logbuch_bericht'); if (r.error) throw r.error; S.logbuch = { d: r.data || {}, geholt: Date.now() }; }
+    catch (e) { S.logbuch = { d: null, fehler: true, geholt: Date.now() }; }
+    S.logbuchLaedt = false;
+    if (S.view === 'mehr') render();
+  }
+  function logbuchKarte() {
+    logbuchLaden();
+    var kopf = '<section class="card"><h2>Logbuch: Wie oft lag die App richtig?</h2>';
+    if (!S.logbuch) return kopf + '<p class="mut" style="margin:8px 0 0">Lade …</p></section>';
+    var d = S.logbuch.d;
+    if (!d) return kopf + '<p class="mut" style="margin:8px 0 0">Das Logbuch konnte nicht geladen werden.</p></section>';
+    var p100 = function (x) { return hat(x) ? String(Math.round(num(x) * 100)) : '–'; };
+    var ab = function (tage, monat) { var t = d.lagebild_seit ? new Date(d.lagebild_seit + 'T12:00:00') : new Date(); t.setDate(t.getDate() + tage); return monat ? monatText(t.toISOString().slice(0, 10)) : tagText(t); };
+    var REIHE = ['bis 53', '54 bis 56', 'ab 57'], lb = (d.lagebild20 || []).filter(function (z) { return z.n > 0; }).sort(function (x, y) { return REIHE.indexOf(x.stufe) - REIHE.indexOf(y.stufe); });
+    var lbHtml = lb.length
+      ? '<table class="probe"><thead><tr><th>Lagebild sagte</th><th>Fälle</th><th>Wirklich höher</th></tr></thead><tbody>' +
+        lb.map(function (z) { return '<tr><td>' + esc(z.stufe) + '</td><td>' + nf(z.n, 0) + '</td><td><b>' + p100(z.hoeher) + '</b></td></tr>'; }).join('') + '</tbody></table>'
+      : '<p class="mut" style="margin:4px 0 0">Noch keine Ergebnisse. Die ersten kommen 20 Handelstage nach dem Start, also ab etwa ' + esc(ab(29)) + '. Für 6 Monate ab ' + esc(ab(183, true)) + '.</p>';
+    var sp = (d.spruenge || []).filter(function (z) { return z.n5 > 0; });
+    var spHtml = sp.length
+      ? '<table class="probe"><thead><tr><th>Grund</th><th>Fälle</th><th>Höher</th><th>Alle</th><th>Mitte</th></tr></thead><tbody>' +
+        sp.map(function (z) { return '<tr><td>' + esc(z.grund) + '</td><td>' + nf(z.n5, 0) + '</td><td><b>' + p100(z.hoeher5) + '</b></td><td>' + p100(z.alle5) + '</td><td class="' + cls(z.mitte5) + '">' + (hat(z.mitte5) ? pct(z.mitte5 * 100, true, 1) : '–') + '</td></tr>'; }).join('') + '</tbody></table>' +
+        '<p class="mut" style="margin:6px 0 0">5 Handelstage nach dem Sprung, Zahlen je 100 Fälle. „Alle“ sind alle Aktien der Liste an denselben Tagen, „Mitte“ ist der mittlere Kursverlauf.</p>'
+      : '<p class="mut" style="margin:4px 0 0">' + ((d.spruenge || []).length ? 'Gesammelt: ' + (d.spruenge || []).reduce(function (a, z) { return a + z.n; }, 0) + ' Sprünge. Ergebnisse kommen 5 Handelstage danach.' : 'Die App sammelt Sprünge ab dem ersten Handelstag. Ergebnisse kommen 5 Handelstage danach.') + '</p>';
+    var hw = d.hinweise || {};
+    var hwHtml = hw.n20 > 0
+      ? '<p style="margin:4px 0 0">' + nf(hw.n20, 0) + ' Hinweise mit Ergebnis: 20 Handelstage später standen <b>' + p100(hw.hoeher20) + ' von 100</b> höher, in der Mitte ' + (hat(hw.mitte20) ? '<b class="' + cls(hw.mitte20) + '">' + pct(hw.mitte20 * 100, true, 1) + '</b>' : '–') + '.</p>'
+      : '<p class="mut" style="margin:4px 0 0">Noch keine Ergebnisse.</p>';
+    return kopf + '<p style="margin:8px 0 0">Die App schreibt jede Einschätzung mit und trägt nach, was danach wirklich geschah: das Lagebild jeder Aktie an jedem Tag, jeden Sprung und jeden Hinweis „Stark gestiegen“.' +
+      (d.seit ? ' Gesammelt seit ' + esc(L.datum(d.seit)) + ': ' + nf(d.anzahl, 0) + ' Einschätzungen.' : '') + '</p>' +
+      '<h3 class="mt">Lagebild nach 20 Handelstagen</h3><div class="rollen">' + lbHtml + '</div>' + (lb.length ? '<p class="mut" style="margin:6px 0 0">Zahlen je 100 Fälle. Liegt „wirklich höher“ nahe bei dem, was das Lagebild sagte, stimmen die Zahlen der App.</p>' : '') +
+      '<h3 class="mt">Sprünge</h3><div class="rollen">' + spHtml + '</div>' +
+      '<h3 class="mt">Stark gestiegen</h3>' + hwHtml +
+      '<p class="mut" style="margin:12px 0 0">Kleine Zahlen schwanken stark: Bei 60 Fällen kann die wahre Zahl um etwa 13 Punkte daneben liegen, bei 500 Fällen um etwa 4. Die Regeln ändern wir nur, wenn eine Verbesserung auch in einem neuen Zeitraum hält.</p></section>';
+  }
+
   function vMehr() {
     var k = kond(), ro2 = inhaber() ? '' : ' disabled', dv = summen().wert, m = L.depotMonat(dv, k);
     var kondHtml = FELDER.map(function (f) {
@@ -463,7 +504,7 @@
         '<details class="mehr" data-offen="kond"' + (S.offen.kond ? ' open' : '') + '><summary>' + (inhaber() ? 'Alle Sätze ansehen und ändern' : 'Alle Sätze ansehen') + '</summary><form id="kondform" novalidate>' + kondHtml +
         '<label class="haken mt" for="k-dep"><input type="checkbox" id="k-dep"' + (k.depot_einrechnen === false ? '' : ' checked') + ro2 + '>Depotgebühr in Break-even und Rechner einrechnen</label>' +
         (inhaber() ? '<div class="reihe"><button class="pri" type="submit">Konditionen speichern</button></div>' : '') + '</form></details></section>' +
-        zeitenKarte(L.boersen(new Date())) +
+        zeitenKarte(L.boersen(new Date())) + logbuchKarte() +
         '<nav class="card liste" aria-label="Werkzeuge"><a class="zeile" href="#rechner">Spesenrechner<span aria-hidden="true">›</span></a></nav>' +
         '<section class="card"><h2>Buchungen</h2>' + (buch || '<p class="mut" style="margin:8px 0 0">Noch keine Order eingetragen.</p>') + '</section>' +
         '<section class="card"><h2>Zugang</h2><p style="margin:8px 0 0">Angemeldet als ' + esc(S.sitzung.user.email || '') + (inhaber() ? '' : ', nur lesen') + '.</p>' +
