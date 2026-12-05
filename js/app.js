@@ -932,9 +932,9 @@
         '<p class="mut" style="margin:0">In 20 Jahren brachte „vorne“ nur dann einen Vorsprung, wenn der Markt selbst im Aufwärtstrend war.' + (g === 'EU' ? ' Für europäische Aktien gilt hier der DAX.' : '') + '</p></section>';
       if (h) {
         var lo = Math.min(h.p10_126, -0.05), hi = Math.max(h.p90_126, 0.05), rand = (hi - lo) * 0.1, a = lo - rand, b = hi + rand, X = function (x) { return (x - a) / (b - a) * 100; };
-        hHtml = '<section class="card"><h3>' + (vk ? 'Wenn du hältst: was früher in dieser Lage geschah' : 'Was früher in dieser Lage geschah') + '</h3><p class="mut" style="margin:0">Aktien in derselben Lage wie diese heute, 6 Monate spaeter, aus 20 Jahren</p>' +
+        hHtml = '<section class="card"><h3>' + (vk ? 'Wenn du hältst: was früher in dieser Lage geschah' : 'Was früher in dieser Lage geschah') + '</h3><p class="mut" style="margin:0">Aktien in derselben Lage wie diese heute, 6 Monate später, aus 20 Jahren</p>' +
           '<div class="von100">' + v100(h.plus126) + '<span>von 100</span></div>' +
-          '<p style="margin:0">standen danach höher.' + (ha && stufe ? ' Über alle Aktien waren es ' + v100(ha.plus126) + ' von 100.' : '') + '</p>' +
+          '<p style="margin:0">standen danach höher.' + (ha && stufe ? (Math.abs(v100(h.plus126) - v100(ha.plus126)) <= 1 ? ' Über alle Aktien waren es ebenfalls ' + v100(ha.plus126) + ' von 100. Die Lage dieser Aktie macht also keinen Unterschied.' : ' Über alle Aktien waren es ' + v100(ha.plus126) + ' von 100.') : '') + '</p>' +
           '<div class="korridor" role="img" aria-label="Spanne der Ergebnisse nach 6 Monaten"><i class="minus" style="left:' + X(h.p10_126).toFixed(1) + '%;width:' + (X(0) - X(h.p10_126)).toFixed(1) + '%"></i>' +
           '<i class="plus" style="left:' + X(0).toFixed(1) + '%;width:' + (X(h.p90_126) - X(0)).toFixed(1) + '%"></i><i class="null" style="left:' + X(0).toFixed(1) + '%"></i><i class="mitte" style="left:' + X(h.p50_126).toFixed(1) + '%"></i></div>' +
           '<div class="korridor-t"><span class="neg">' + pz(h.p10_126) + '</span><span>Mitte ' + pz(h.p50_126, 1) + '</span><span class="pos">' + pz(h.p90_126) + '</span></div>' +
