@@ -289,3 +289,15 @@ fieldset.felder[disabled] { opacity: .55; }
 .zitat { display: block; font-size: 14px; color: var(--mut); font-style: italic; quotes: "„" "“"; }
 .zitat::before { content: open-quote; } .zitat::after { content: close-quote; }
 a.quelle { color: var(--teal); }
+
+/* Sprünge und Tagesverlauf */
+.kurve .vortag { stroke: var(--ink); stroke-opacity: .55; stroke-width: 1.4; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+.kurve .sprungzeit { stroke: var(--teal); stroke-opacity: .7; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.zeitwahl button { padding: 0 4px; }
+.aktie .z3 { margin: 4px 0 0; font-size: 14px; line-height: 1.35; }
+.aktie .z3 a { color: var(--ink); }
+.kv.pruef { margin-top: 12px; }
+.kv.pruef dd { white-space: normal; font-weight: 500; }
+ul.news { list-style: none; padding: 0; margin: 12px 0 0; }
+ul.news li { border-top: 1px solid var(--rule); padding: 8px 0; line-height: 1.35; }
+ul.news a { color: var(--ink); font-weight: 600; }

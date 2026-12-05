@@ -3,7 +3,7 @@
    Wer nur Lesezugriff hat, sieht alles, kann aber nichts ändern; das sichert die Datenbank ab, nicht diese Datei. */
 (function () {
   'use strict';
-  var VERSION = '7';
+  var VERSION = '8';
   var CFG = window.AKTIEN_CONFIG, sb = window.supabase.createClient(CFG.url, CFG.key);
   var nf = L.nf, eur = L.eur, pct = L.pct, cls = L.cls, esc = L.esc, num = L.num;
   var BOERSEN = { WIEN: 'Wien', XETRA: 'Xetra', NYSE: 'NYSE', NASDAQ: 'NASDAQ', SONST: 'Andere Börse' };
@@ -13,7 +13,7 @@
     pos: [], alarme: [], kz: {}, einst: {}, meldungen: [], trades: [], genutzt: 0,
     rechner: { boerse: 'WIEN', betrag: 5000, wochen: 4, ziel: 5 }, offen: {}, order: null, push: 'unbekannt', dreht: false,
     markt: null, mk: { zeit: 'm126', gruppe: 'alle', offen: null },
-    lage: null, pr: { symbol: null, betrag: 5000, such: '', modus: null, zeit: 'm6' }, div: {}, etf: null, kurve: {}, kpts: {}, dz: {}
+    lage: null, pr: { symbol: null, betrag: 5000, such: '', modus: null, zeit: null, zeitNeu: null }, div: {}, etf: null, kurve: {}, kpts: {}, dz: {}, spruenge: null, intra: {}
   };
   var app = document.getElementById('app'), blatt = null, tt = null;
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -490,8 +490,8 @@
     if (S.view === 'markt' || S.view === 'pruefen') render();
   }
   /* Kopfzeile einer Aktie in den Marktlisten: Antippen führt zum Lagebild */
-  function aktieKopf(m, v) {
-    return '<button type="button" class="nackt z1" data-act="pruefen" data-symbol="' + esc(m.symbol) + '"><b>' + esc(m.name || m.symbol) + '</b><span class="nw ' + (hat(v) ? cls(v) : 'mut') + '"><b>' + (hat(v) ? pct(v * 100, true, 1) : 'zu neu') + '</b></span></button>';
+  function aktieKopf(m, v, zeit) {
+    return '<button type="button" class="nackt z1" data-act="pruefen" data-symbol="' + esc(m.symbol) + '"' + (zeit ? ' data-zeit="' + zeit + '"' : '') + '><b>' + esc(m.name || m.symbol) + '</b><span class="nw ' + (hat(v) ? cls(v) : 'mut') + '"><b>' + (hat(v) ? pct(v * 100, true, 1) : 'zu neu') + '</b></span></button>';
   }
   /* Hinweise "stark gestiegen" und was danach daraus wurde (Probelauf ohne Geld).
      Vergleichswerte aus der Rückrechnung über 20 Jahre (3.868 Fälle, Stand 30.11.2026). */
@@ -502,7 +502,7 @@
     if (!alle.length) return '';
     var zeile = function (h) {
       var m = mk[h.symbol], seit = h.start_kurs && m.kurs ? (num(m.kurs) / num(h.start_kurs) - 1) * 100 : null;
-      return '<div class="aktie">' + aktieKopf(m, h.m21) + '<div class="z2"><span class="mut">' + (h.start_tag ? 'Meldung am ' + esc(L.datum(h.start_tag).slice(0, 6)) + ' bei ' + L.geld(h.start_kurs, m.waehrung) + (seit === null ? '' : ', seither <b class="' + cls(seit) + ' nw">' + pct(seit, true, 1) + '</b>') : 'Neu nach dem Schlusskurs vom ' + esc(L.datum(h.tag).slice(0, 6)) + ' bei ' + L.geld(h.kurs, m.waehrung)) + '</span></div></div>';
+      return '<div class="aktie">' + aktieKopf(m, h.m21, 'm1') + '<div class="z2"><span class="mut">' + (h.start_tag ? 'Meldung am ' + esc(L.datum(h.start_tag).slice(0, 6)) + ' bei ' + L.geld(h.start_kurs, m.waehrung) + (seit === null ? '' : ', seither <b class="' + cls(seit) + ' nw">' + pct(seit, true, 1) + '</b>') : 'Neu nach dem Schlusskurs vom ' + esc(L.datum(h.tag).slice(0, 6)) + ' bei ' + L.geld(h.kurs, m.waehrung)) + '</span></div></div>';
     };
     var stat = function (feld, vgl) {
       var a = alle.filter(function (h) { return hat(h[feld]); }); if (!a.length) return null;
@@ -539,6 +539,7 @@
       band: kopf,
       main: '<section class="card"><p class="feld">Zeitraum</p>' + seg('zeit', ZEITRAUM, o.zeit, 'Zeitraum') +
         '<p class="feld mt">Börsen</p>' + seg('gruppe', { alle: 'Alle', eu: 'Europa', us: 'USA' }, o.gruppe, 'Börsen') + '</section>' +
+        sprungMarktKarte() +
         termineMarktKarte() +
         hinweisKarte() +
         (neue.length ? '<section class="card"><details data-offen="neu"' + (S.offen.neu ? ' open' : '') + '><summary><h3>Neu in der Liste</h3> <span class="mut">' + neue.length + ' Aktien</span></summary><div style="margin-top:10px">' + neue.map(function (m) {
@@ -613,6 +614,129 @@
       nach: pruefTreffer
     };
   }
+
+  /* ---------- Sprünge während der Handelszeit ---------- */
+  /* Der Server prüft werktags alle 5 Minuten alle Aktien der Liste (private.markt_live) und schreibt Sprünge nach public.spruenge. */
+  async function spruengeLaden() {
+    if (S.spruengeLaedt || (S.spruenge && Date.now() - (S.spruengeZeit || 0) < 300000)) return;
+    S.spruengeLaedt = true;
+    try {
+      S.spruenge = await q(sb.from('spruenge').select('id,symbol,tag,zeit,richtung,regel,kurs,vortag,prozent15,prozent_tag,faktor,grund').gte('tag', isoVor(10)).order('zeit', { ascending: false }).limit(300));
+    } catch (e) { if (!S.spruenge) S.spruenge = []; }
+    S.spruengeZeit = Date.now(); S.spruengeLaedt = false;
+    if (S.view === 'markt' || S.view === 'pruefen') render();
+  }
+  async function intraLaden(sym) {
+    var d = S.intra[sym];
+    if (d && (d.laedt || Date.now() - (d.geholt || 0) < 300000)) return;
+    S.intra[sym] = Object.assign({}, d || {}, { laedt: true });
+    try { S.intra[sym] = Object.assign((await q(sb.from('kurse').select('symbol,kurs,vortag,zeit,verlauf,zeiten').eq('symbol', sym).maybeSingle())) || {}, { geholt: Date.now() }); }
+    catch (e) { S.intra[sym] = { fehler: true, geholt: Date.now() }; }
+    if (S.view === 'pruefen' && S.pr.symbol === sym) render();
+  }
+  function uhr(t) { return new Date(typeof t === 'number' ? t * 1000 : t).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Vienna' }); }
+  function kurzname(n) { return String(n || '').replace(/,?\s+(Inc\.?|Incorporated|Corporation|Corp\.?|Company|Co\.|Holdings?|Group|AG|SE|N\.V\.|NV|S\.A\.|SA|plc|PLC|Ltd\.?|Limited|Aktiengesellschaft)\.?$/i, '').trim(); }
+  function letzterSprungTag() { return (S.spruenge || []).reduce(function (d, s) { return s.tag > d ? s.tag : d; }, ''); }
+  function sprungVon(sym) {
+    var t = letzterSprungTag();
+    return (S.spruenge || []).filter(function (s) { return s.symbol === sym && s.tag === t; }).sort(function (a, b) { return a.zeit < b.zeit ? -1 : 1; })[0] || null;
+  }
+  function sprungWas(s) { return s.regel === '15min' ? pct(s.prozent15 * 100, true, 1) + ' in 15 Minuten' : pct(s.prozent_tag * 100, true, 1) + ' zum Vortag'; }
+  function sprungGrundKurz(s) {
+    var g = s.grund || {};
+    if (g.meldung) return esc(g.meldung.art);
+    if (g.markt) return 'ganzer Markt';
+    if (g.branche && g.branche.length) return 'Branche: ' + esc(g.branche.slice(0, 2).map(kurzname).join(', '));
+    return s.grund ? 'kein Grund gefunden' : 'Grund wird gesucht';
+  }
+  /* Prüfliste zu einem Sprung: Grund, Handel, Monat davor, Trend */
+  function sprungListe(s) {
+    var g = s.grund || {}, z = [];
+    var grund = g.meldung ? esc(g.meldung.art) + ', Mitteilung an die US-Börsenaufsicht vom ' + esc(tagKurz(g.meldung.datum)) + (g.meldung.link ? ' <a class="quelle" href="' + esc(g.meldung.link) + '" target="_blank" rel="noopener">ansehen</a>' : '')
+      : g.markt ? 'Der ganze Markt bewegt sich mit (' + esc(g.am_tag) + ' Aktien mit Sprung)'
+      : g.branche && g.branche.length ? 'Die Branche bewegt sich mit: ' + esc(g.branche.map(kurzname).join(', '))
+      : s.grund ? 'Kein Grund gefunden' + (g.news ? ', siehe Schlagzeilen' : '') : 'Wird gerade gesucht';
+    z.push(['Grund', grund]);
+    if (g.meldung && g.branche && g.branche.length) z.push(['Branche', 'Ebenfalls: ' + esc(g.branche.map(kurzname).join(', '))]);
+    if (hat(g.volumen)) z.push(['Handel', 'bisher ' + nf(g.volumen, 1) + '-mal so viel wie üblich']);
+    if (hat(g.lauf20)) z.push(['Monat davor', '<span class="' + cls(g.lauf20) + '">' + pct(g.lauf20 * 100, true, 0) + '</span>' + (g.lauf20 > 0.2 ? ', schon stark gestiegen' : '')]);
+    if (hat(g.trend)) z.push(['Trend', g.trend ? 'über dem Schnitt der letzten 200 Tage' : 'unter dem Schnitt der letzten 200 Tage']);
+    return '<dl class="kv pruef">' + z.map(function (x) { return '<div class="ganz"><dt>' + x[0] + '</dt><dd>' + x[1] + '</dd></div>'; }).join('') + '</dl>';
+  }
+  function schlagzeilen(s, max) {
+    var n = ((s.grund || {}).news || []).slice(0, max || 3);
+    return n.length ? '<ul class="news">' + n.map(function (x) { return '<li><a href="' + esc(x.l) + '" target="_blank" rel="noopener" lang="en">' + esc(x.t) + '</a> <span class="mut nw">' + esc(x.q || '') + (x.z ? ', ' + esc(tagKurz(new Date(x.z * 1000).toISOString().slice(0, 10))) + ' ' + uhr(x.z) : '') + '</span></li>'; }).join('') + '</ul>' : '';
+  }
+  var SPRUNG_EINORDNUNG = 'Aus 20 Jahren: 5 Handelstage nach großen Tagessprüngen stand der Kurs in 49 bis 52 von 100 Fällen höher, an irgendeinem Tag in 53 bis 54. ' +
+    'Mit viel Handel waren es 52 bis 55, wenn die Aktie vorher schon 20 % gestiegen war, 45 bis 48. Information, kein Kaufsignal.';
+  function sprungMarktKarte() {
+    spruengeLaden();
+    if (!S.spruenge) return '';
+    var t = letzterSprungTag();
+    if (!t) return '<section class="card"><h3>Sprünge</h3><p class="mut" style="margin:0">Noch keine. Werktags während der Handelszeit prüft die App alle 5 Minuten alle Aktien der Liste.</p></section>';
+    var mk = {}; (S.markt || []).forEach(function (m) { mk[m.symbol] = m; });
+    var a = S.spruenge.filter(function (s) { return s.tag === t; }).sort(function (x, y) { return x.zeit < y.zeit ? -1 : 1; });
+    var auf = a.filter(function (s) { return s.richtung === 'auf'; });
+    var zeile = function (s) {
+      var m = mk[s.symbol] || { symbol: s.symbol, name: s.symbol };
+      var erste = ((s.grund || {}).news || [])[0];
+      return '<div class="aktie">' + aktieKopf(m, s.prozent_tag, 'h') +
+        '<div class="z2"><span class="mut">' + uhr(s.zeit) + ' Uhr, ' + sprungWas(s) + '. ' + sprungGrundKurz(s) + (hat((s.grund || {}).volumen) ? ', Handel ' + nf(s.grund.volumen, 1) + '-fach' : '') + '</span></div>' +
+        (erste ? '<p class="z3"><a href="' + esc(erste.l) + '" target="_blank" rel="noopener" lang="en">' + esc(erste.t) + '</a></p>' : '') + '</div>';
+    };
+    return '<section class="card"><h3>' + (t === L.heute() ? 'Sprünge heute' : 'Sprünge am ' + esc(tagKurz(t))) + '</h3>' +
+      (auf.length >= 15 ? '<p class="hinweis" style="margin:4px 0 8px">Heute sind ungewöhnlich viele Aktien gleichzeitig gesprungen. Das ist eine Bewegung des ganzen Markts, einzelne Mitteilungen kamen dazu nicht.</p>' : '') +
+      a.slice(0, 6).map(zeile).join('') +
+      (a.length > 6 ? '<details class="mehr" data-offen="spr"' + (S.offen.spr ? ' open' : '') + '><summary>Weitere ' + (a.length - 6) + ' anzeigen</summary>' + a.slice(6).map(zeile).join('') + '</details>' : '') +
+      '<p class="mut" style="margin:10px 0 0">Sprung heißt: für diese Aktie ungewöhnlich stark, 8-mal so viel wie sonst in 15 Minuten oder 3-mal so viel wie an einem üblichen Tag. ' +
+      'Aufs Handy kommen deine eigenen Aktien immer, auch wenn sie fallen, von den anderen höchstens 3 am Tag. Information, kein Kaufsignal.</p></section>';
+  }
+  function sprungLageKarte(sym) {
+    var s = sprungVon(sym);
+    if (!s) return '';
+    return '<section class="card sprung"><h3>' + (s.richtung === 'auf' ? 'Sprung nach oben ' : 'Starker Fall ') + (s.tag === L.heute() ? 'heute' : 'am ' + esc(tagKurz(s.tag))) + ' um ' + uhr(s.zeit) + '</h3>' +
+      '<p style="margin:0"><b class="' + cls(s.richtung === 'auf' ? 1 : -1) + '">' + sprungWas(s) + '</b>' + (s.regel === '15min' ? ', ' + pct(s.prozent_tag * 100, true, 1) + ' zum Vortag' : '') + '</p>' +
+      sprungListe(s) + schlagzeilen(s, 3) + '<p class="mut" style="margin:10px 0 0">' + SPRUNG_EINORDNUNG + '</p></section>';
+  }
+  /* Tagesverlauf im 5-Minuten-Takt aus public.kurse */
+  function intraTeil(sym, waehrung, kid) {
+    intraLaden(sym);
+    var d = S.intra[sym];
+    delete S.kpts[kid];
+    if (!d || (d.laedt && !d.verlauf)) return '<div class="kurve leer"><span class="mut">Lade …</span></div>';
+    var v = d.verlauf || [], zt = d.zeiten || [], pts = [];
+    for (var i = 0; i < v.length && i < zt.length; i++) if (v[i] !== null && zt[i]) pts.push({ k: num(v[i]), uhr: uhr(num(zt[i])), sec: num(zt[i]) });
+    if (pts.length < 2 || !(num(d.vortag) > 0)) return '<p class="mut" style="margin:12px 0 0">' + (d.fehler ? 'Der Tagesverlauf konnte nicht geladen werden.' : 'Für diese Aktie gibt es noch keinen Tagesverlauf. Während der Handelszeit kommt alle 5 Minuten ein neuer Kurs.') + '</p>';
+    var vt = num(d.vortag), werte = pts.map(function (x) { return x.k; }), lo = Math.min.apply(null, werte.concat(vt)), hi = Math.max.apply(null, werte.concat(vt));
+    var rand = (hi - lo) * 0.08 || hi * 0.01; lo -= rand; hi += rand;
+    var n = pts.length, X = function (j) { return j / (n - 1) * 600; }, Y = function (w) { return 200 - (w - lo) / (hi - lo) * 200; };
+    var linie = 'M' + pts.map(function (x, j) { return X(j).toFixed(1) + ' ' + Y(x.k).toFixed(1); }).join('L');
+    var tag = new Date(pts[0].sec * 1000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Vienna' }), heute = tag === L.heute();
+    var s = sprungVon(sym), iS = -1;
+    if (s && s.tag === tag) { var ts = new Date(s.zeit).getTime() / 1000; pts.some(function (x, j) { if (x.sec >= ts) { iS = j; return true; } return false; }); }
+    var letzt = pts[n - 1], ver = letzt.k / vt - 1;
+    var info = '<b class="' + cls(ver) + '">' + pct(ver * 100, true, 1) + '</b> ' + (heute ? 'heute' : 'am ' + esc(tagKurz(tag))) + ' <span class="mut nw">Vortag ' + L.geld(vt, waehrung) + ', ' + (heute ? 'zuletzt ' : 'Schluss ') + L.geld(letzt.k, waehrung) + ' um ' + letzt.uhr + '</span>';
+    S.kpts[kid] = { pts: pts.map(function (x) { return { k: x.k, uhr: x.uhr }; }), lo: lo, hi: hi, w: waehrung, kk: null, ref: vt, info: info };
+    return '<p class="kinfo" id="ki-' + kid + '" aria-live="polite">' + info + '</p>' +
+      '<div class="kurve" data-kid="' + kid + '" role="img" aria-label="Tagesverlauf: Vortag ' + L.geld(vt, waehrung) + ', ' + (heute ? 'zuletzt ' : 'Schluss ') + L.geld(letzt.k, waehrung) + '">' +
+      '<svg viewBox="0 0 600 200" preserveAspectRatio="none" aria-hidden="true"><path class="flaeche" d="' + linie + 'L600 200L0 200Z"/>' +
+      '<path class="vortag" d="M0 ' + Y(vt).toFixed(1) + 'H600"/>' + (iS >= 0 ? '<path class="sprungzeit" d="M' + X(iS).toFixed(1) + ' 0V200"/>' : '') +
+      '<path class="linie" d="' + linie + '"/></svg><i class="kstrich" hidden></i><i class="kpunkt" hidden></i></div>' +
+      '<div class="kurve-t"><span>' + pts[0].uhr + '</span><span>' + letzt.uhr + '</span></div>' +
+      '<p class="mut kleg"><svg class="leg-kauf" viewBox="0 0 24 4" aria-hidden="true"><path d="M0 2H24"/></svg><span>Schlusskurs vom Vortag.' + (iS >= 0 ? ' Die senkrechte Linie zeigt, wann der Sprung erkannt wurde.' : '') +
+      ' Kurse im 5-Minuten-Takt, Wiener Zeit' + (/\.(VI|DE)$/.test(sym) ? ', etwa 15 Minuten verzögert' : '') + '.</span></p>';
+  }
+  /* Wann ist es passiert: die größten Tagesbewegungen im gewählten Zeitraum */
+  function groessteBewegungen(pts, z) {
+    if (z !== 'm1' && z !== 'm6') return '';
+    var tb = [];
+    for (var i = 1; i < pts.length; i++) if (!pts[i].live && pts[i - 1].k > 0) tb.push({ tag: pts[i].tag, r: pts[i].k / pts[i - 1].k - 1 });
+    if (tb.length < 3) return '';
+    tb.sort(function (a, b) { return Math.abs(b.r) - Math.abs(a.r); });
+    tb = tb.slice(0, 3).sort(function (a, b) { return a.tag < b.tag ? -1 : 1; });
+    return '<p style="margin:10px 0 0">Größte Tagesbewegungen: ' + tb.map(function (x) { return esc(tagKurz(x.tag)) + ' <b class="' + cls(x.r) + ' nw">' + pct(x.r * 100, true, 1) + '</b>'; }).join(', ') + '.</p>';
+  }
+
   /* ---------- Kursverlauf im Lagebild: 1 Monat bis 5 Jahre, mit Kaufkurs ---------- */
   var KZEIT = { m1: ['1 Monat', 31, 'im letzten Monat'], m6: ['6 Monate', 183, 'in 6 Monaten'], j1: ['1 Jahr', 366, 'in 12 Monaten'], j5: ['5 Jahre', 1830, 'in 5 Jahren'] };
   async function kurveLaden(sym) {
@@ -669,14 +793,16 @@
         ? '<p class="mut kleg">' + (kk ? '<svg class="leg-kauf" viewBox="0 0 24 4" aria-hidden="true"><path d="M0 2H24"/></svg>' : '') + '<span>' + (kk ? 'Dein Kaufkurs ' + L.geld(kk, waehrung) + '. ' : '') + 'Höchster Kurs ' + L.geld(pts[iHoch].k, waehrung) + ', tiefster ' + L.geld(pts[iTief].k, waehrung) + '.</span></p>'
         : '<dl class="kv" style="margin-top:10px"><div><dt>Höchster Kurs</dt><dd>' + L.geld(pts[iHoch].k, waehrung) + ' <span class="mut nw">am ' + dat(pts[iHoch].tag) + '</span></dd></div>' +
           '<div><dt>Tiefster Kurs</dt><dd>' + L.geld(pts[iTief].k, waehrung) + ' <span class="mut nw">am ' + dat(pts[iTief].tag) + '</span></dd></div></dl>' +
+          groessteBewegungen(pts, z) +
           (kk ? '<p class="mut kleg"><svg class="leg-kauf" viewBox="0 0 24 4" aria-hidden="true"><path d="M0 2H24"/></svg>Dein Kaufkurs ' + L.geld(kk, waehrung) + (iKauf >= 0 ? '. Die senkrechte Linie ist dein Kaufdatum.' : '') + '</p>' : '') +
           '<p class="mut" style="margin:6px 0 0">Mit dem Finger über die Kurve fahren, um den Kurs an einem Tag zu sehen. Schlusskurse der Börse' + (live ? ', der letzte Punkt ist der aktuelle Kurs' : '') + '.</p>');
   }
   function kurveKarte(sym, p, waehrung, kurs, live) {
-    var z = KZEIT[S.pr.zeit] ? S.pr.zeit : 'm6';
+    var sp = sprungVon(sym), z = S.pr.zeit === 'h' || KZEIT[S.pr.zeit] ? S.pr.zeit : sp && sp.tag === L.heute() ? 'h' : 'm6';
+    var wahl = [['h', 'Heute', 'Heute'], ['m1', '1 M', '1 Monat'], ['m6', '6 M', '6 Monate'], ['j1', '1 J', '1 Jahr'], ['j5', '5 J', '5 Jahre']];
     return '<section class="card"><h3>Kursverlauf</h3><div class="seg zeitwahl" role="group" aria-label="Zeitraum">' +
-      Object.keys(KZEIT).map(function (k) { return '<button type="button" data-kzeit="' + k + '" aria-pressed="' + (k === z) + '">' + KZEIT[k][0] + '</button>'; }).join('') + '</div>' +
-      kurveTeil(sym, p, waehrung, kurs, live, z, 'lagebild', false) + '</section>';
+      wahl.map(function (w) { return '<button type="button" data-kzeit="' + w[0] + '" aria-pressed="' + (w[0] === z) + '" aria-label="' + w[2] + '">' + w[1] + '</button>'; }).join('') + '</div>' +
+      (z === 'h' ? intraTeil(sym, waehrung, 'lagebild') : kurveTeil(sym, p, waehrung, kurs, live, z, 'lagebild', false)) + '</section>';
   }
   /* Mit Finger oder Maus den Kurs an einem Tag zeigen; gilt für alle Kurven der Seite */
   function kurvenFinger() {
@@ -688,7 +814,8 @@
         var xp = i / (c.pts.length - 1) * 100, yp = (1 - (x.k - c.lo) / (c.hi - c.lo)) * 100;
         pkt.hidden = false; str.hidden = false; pkt.style.left = xp + '%'; str.style.left = xp + '%'; pkt.style.top = yp + '%';
         var gg = c.kk ? x.k / c.kk - 1 : null;
-        info.innerHTML = '<b>' + L.geld(x.k, c.w) + '</b> ' + (x.live ? 'jetzt' : 'am ' + L.datum(x.tag)) + (gg !== null ? ' <span class="mut nw">' + pct(gg * 100, true, 1) + ' zu deinem Kaufkurs</span>' : '');
+        info.innerHTML = x.uhr ? '<b>' + L.geld(x.k, c.w) + '</b> um ' + x.uhr + (c.ref ? ' <span class="mut nw">' + pct((x.k / c.ref - 1) * 100, true, 1) + ' zum Vortag</span>' : '')
+          : '<b>' + L.geld(x.k, c.w) + '</b> ' + (x.live ? 'jetzt' : 'am ' + L.datum(x.tag)) + (gg !== null ? ' <span class="mut nw">' + pct(gg * 100, true, 1) + ' zu deinem Kaufkurs</span>' : '');
       };
       var weg = function () { pkt.hidden = true; str.hidden = true; info.innerHTML = c.info; };
       el.addEventListener('pointerdown', zeige);
@@ -761,7 +888,7 @@
     if (!S.lage) lageLaden();
     var sym = S.pr.symbol;
     if (!sym) return pruefStart();
-    divLaden([sym]); etfLaden(); termineLaden();
+    divLaden([sym]); etfLaden(); termineLaden(); spruengeLaden();
     var zurueck = '<a class="zurueck" href="#pruefen">‹ Andere Aktie</a>', p = S.pos.find(function (x) { return x.symbol === sym; }) || null;
     if (!S.markt || !S.lage) return { band: zurueck + '<h1>' + esc(p ? p.name : sym) + '</h1>', main: '<p class="lade" style="padding-top:60px">Lade …</p>' };
     var m = S.markt.find(function (x) { return x.symbol === sym; }) || null;
@@ -805,9 +932,9 @@
         '<p class="mut" style="margin:0">In 20 Jahren brachte „vorne“ nur dann einen Vorsprung, wenn der Markt selbst im Aufwärtstrend war.' + (g === 'EU' ? ' Für europäische Aktien gilt hier der DAX.' : '') + '</p></section>';
       if (h) {
         var lo = Math.min(h.p10_126, -0.05), hi = Math.max(h.p90_126, 0.05), rand = (hi - lo) * 0.1, a = lo - rand, b = hi + rand, X = function (x) { return (x - a) / (b - a) * 100; };
-        hHtml = '<section class="card"><h3>' + (vk ? 'Wenn du hältst: was früher in dieser Lage geschah' : 'Was früher in dieser Lage geschah') + '</h3><p class="mut" style="margin:0">Aktien in derselben Lage wie diese heute, 6 Monate spaeter, aus 20 Jahren</p>' +
+        hHtml = '<section class="card"><h3>' + (vk ? 'Wenn du hältst: was früher in dieser Lage geschah' : 'Was früher in dieser Lage geschah') + '</h3><p class="mut" style="margin:0">Aktien in derselben Lage wie diese heute, 6 Monate später, aus 20 Jahren</p>' +
           '<div class="von100">' + v100(h.plus126) + '<span>von 100</span></div>' +
-          '<p style="margin:0">standen danach höher.' + (ha && stufe ? ' Über alle Aktien waren es ' + v100(ha.plus126) + ' von 100.' : '') + '</p>' +
+          '<p style="margin:0">standen danach höher.' + (ha && stufe ? (Math.abs(v100(h.plus126) - v100(ha.plus126)) <= 1 ? ' Über alle Aktien waren es ebenfalls ' + v100(ha.plus126) + ' von 100. Die Lage dieser Aktie macht also keinen Unterschied.' : ' Über alle Aktien waren es ' + v100(ha.plus126) + ' von 100.') : '') + '</p>' +
           '<div class="korridor" role="img" aria-label="Spanne der Ergebnisse nach 6 Monaten"><i class="minus" style="left:' + X(h.p10_126).toFixed(1) + '%;width:' + (X(0) - X(h.p10_126)).toFixed(1) + '%"></i>' +
           '<i class="plus" style="left:' + X(0).toFixed(1) + '%;width:' + (X(h.p90_126) - X(0)).toFixed(1) + '%"></i><i class="null" style="left:' + X(0).toFixed(1) + '%"></i><i class="mitte" style="left:' + X(h.p50_126).toFixed(1) + '%"></i></div>' +
           '<div class="korridor-t"><span class="neg">' + pz(h.p10_126) + '</span><span>Mitte ' + pz(h.p50_126, 1) + '</span><span class="pos">' + pz(h.p90_126) + '</span></div>' +
@@ -857,7 +984,7 @@
       band: band,
       main: (hatBestand ? '<div class="seg modus" role="group" aria-label="Was willst du prüfen?"><button type="button" data-pmodus="verkauf" aria-pressed="' + vk + '">Verkaufen</button><button type="button" data-pmodus="kauf" aria-pressed="' + !vk + '">Nachkaufen</button></div>' : '') +
         (!m ? '<p class="hinweis">Für diese Aktie gibt es noch kein Lagebild, weil sie nicht in der Marktliste steht. Position und Kosten siehst du trotzdem.</p>' : '') +
-        kurveKarte(sym, p, waehrung, kurs, live) + posHtml + zHtml + terminKarte(sym, m) +
+        kurveKarte(sym, p, waehrung, kurs, live) + sprungLageKarte(sym, waehrung) + posHtml + zHtml + terminKarte(sym, m) +
         (vk && kursEur > 0 ? verkaufKarte(p, kursEur, h, monRest) + hHtml : hHtml + kaufRechnen) +
         dHtml + lageHtml + mlHtml +
         (m && inhaber() && !bekannt ? '<div class="reihe"><button type="button" data-act="markt-beob" data-symbol="' + esc(sym) + '">Auf die Beobachtungsliste</button></div><p class="mut" style="margin:8px 0 0">Dort bekommst du laufende Kurse und kannst Warnungen setzen.</p>' : '') +
@@ -918,8 +1045,11 @@
     if (h === 'meldungen') { S.view = 'alarme'; render(); var m = $('#meldungen'); if (m) m.scrollIntoView(); return; }
     if (h === 'geteilt') { history.replaceState(null, '', '#depot'); S.view = 'depot'; render(); geteilt(); return; }
     if (h === 'pruefen' || h.indexOf('pruefen/') === 0) {
-      var sym = ''; try { sym = decodeURIComponent(h.slice(8)); } catch (e) { sym = ''; }
-      if ((sym || null) !== S.pr.symbol) S.pr.modus = null;
+      var teile = h.slice(8).split('/'), sym = ''; try { sym = decodeURIComponent(teile[0] || ''); } catch (e) { sym = ''; }
+      var zw = teile[1] === 'heute' ? 'h' : teile[1] === 'monat' ? 'm1' : null;
+      if ((sym || null) !== S.pr.symbol) { S.pr.modus = null; S.pr.zeit = S.pr.zeitNeu || zw; }
+      else if (zw) S.pr.zeit = zw;
+      S.pr.zeitNeu = null;
       S.pr.symbol = sym || null; S.view = 'pruefen'; render(); window.scrollTo(0, 0); return;
     }
     S.view = VIEWS[h] ? h : 'depot'; render(); window.scrollTo(0, 0);
@@ -1079,7 +1209,11 @@
     },
     'order-zurueck': function () { if (S.order) { S.order.frage = false; orderBlatt(); } },
     'blatt-zu': schliesse,
-    pruefen: function (d) { if (d.symbol) location.hash = '#pruefen/' + encodeURIComponent(d.symbol); },
+    pruefen: function (d) {
+      if (!d.symbol) return;
+      if (S.view === 'pruefen' && S.pr.symbol === d.symbol) { if (d.zeit) S.pr.zeit = d.zeit; render(); return; }
+      S.pr.zeitNeu = d.zeit || null; location.hash = '#pruefen/' + encodeURIComponent(d.symbol);
+    },
     'markt-beob': async function (d) {
       var m = (S.markt || []).find(function (x) { return x.symbol === d.symbol; }); if (!m) return;
       try {
