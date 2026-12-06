@@ -301,3 +301,7 @@ a.quelle { color: var(--teal); }
 ul.news { list-style: none; padding: 0; margin: 12px 0 0; }
 ul.news li { border-top: 1px solid var(--rule); padding: 8px 0; line-height: 1.35; }
 ul.news a { color: var(--ink); font-weight: 600; }
+
+/* ETF: Anteil der zehn größten Positionen */
+.balken { display: block; height: 8px; margin: 8px 0 2px; background: var(--pan); border-radius: 4px; overflow: hidden; }
+.balken i { display: block; height: 100%; background: var(--teal); border-radius: 4px; }

@@ -4,6 +4,8 @@ Private App für ein Wertpapierdepot: Depotstand mit laufenden Kursen, Break-eve
 
 Unter „Prüfen“ gibt es zu jeder Aktie der Marktliste ein Lagebild: was auffällt, was in 20 Jahren in ähnlicher Lage geschah, und was Kauf und Verkauf kosten. Die App zeigt Tatsachen und Häufigkeiten, sie gibt keine Empfehlung.
 
+**ETFs** haben unter „Markt“ einen eigenen Reiter (Themen: Breit, Rüstung, Gesundheit, Technik) und unter „Prüfen“ ein eigenes Lagebild: Kurve, Kosten, Inhalt (Index, größte Positionen), österreichischer Meldestatus und wie es bei diesem ETF früher lief. Punktezahl und Sprung-Hinweise gibt es dort bewusst nicht. Die Stammdaten stehen von Hand gepflegt in `etf_stamm` (Quelle justETF, den Meldestatus bitte vor dem Kauf bei der OeKB prüfen), die Schlusskurse holt `private.etf_taeglich()` werktags in `kurs_tage`. ETFs stehen nicht in der Aktienliste `markt`, damit deren Statistik unberührt bleibt. Ein neuer ETF ist eine neue Zeile in `etf_stamm` plus `private.etf_verlauf_holen(symbol, '10y')` für die Kursgeschichte.
+
 Die App rechnet und warnt. Sie ist keine Anlageberatung und gibt keine Kauf- oder Verkaufsempfehlungen.
 
 ## Aufbau
