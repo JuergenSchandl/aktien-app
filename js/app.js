@@ -3,7 +3,7 @@
    Wer nur Lesezugriff hat, sieht alles, kann aber nichts ändern; das sichert die Datenbank ab, nicht diese Datei. */
 (function () {
   'use strict';
-  var VERSION = '10';
+  var VERSION = '11';
   var CFG = window.AKTIEN_CONFIG, sb = window.supabase.createClient(CFG.url, CFG.key);
   var nf = L.nf, eur = L.eur, pct = L.pct, cls = L.cls, esc = L.esc, num = L.num;
   var BOERSEN = { WIEN: 'Wien', XETRA: 'Xetra', NYSE: 'NYSE', NASDAQ: 'NASDAQ', SONST: 'Andere Börse' };
@@ -200,6 +200,8 @@
      Die Stammdaten (Kosten, Inhalt, Meldestatus) stehen von Hand gepflegt in public.etf_stamm, die Kurse in kurs_tage.
      ETFs stehen nicht in der Aktienliste `markt`, damit Punkte, Sprünge und Hinweise für Aktien unberührt bleiben. */
   var THEMEN = ['Breit', 'Rüstung', 'Gesundheit', 'Technik'], ETF_MONATE = 12;
+  /* Feste Themen zuerst, jedes weitere Thema aus etf_stamm danach, damit ein neuer ETF nie unsichtbar bleibt */
+  function etfThemen() { var t = THEMEN.slice(); (S.el || []).forEach(function (e) { if (e.thema && t.indexOf(e.thema) < 0) t.push(e.thema); }); return t; }
   function etfKurz(n) { return String(n || '').replace(/\s+UCITS ETF.*$/i, '').trim(); }
   function etfVon(sym) { return (S.el || []).find(function (e) { return e.symbol === sym; }) || null; }
   function etfKonz(t) { return t < 30 ? 'breit gestreut' : t < 55 ? 'mittel konzentriert' : 'stark konzentriert'; }
@@ -280,7 +282,7 @@
   }
   function vPruefenEtf(e) {
     var sym = e.symbol, p = S.pos.find(function (x) { return x.symbol === sym; }) || null, waehrung = e.waehrung || 'EUR', usd = waehrung === 'USD';
-    var zurueck = '<a class="zurueck" href="#pruefen">‹ Andere Aktie</a>', jetzt = new Date();
+    var zurueck = '', jetzt = new Date();
     var live = !!p && hat(p.kurs), fx = S.lage && S.lage.ml && S.lage.ml.FX ? num(S.lage.ml.FX.stand) : 0;
     var kurs = live ? num(p.kurs) : num(e.kurs), kursEur = live ? num(p.kurs_eur) : usd ? (fx > 0 ? kurs / fx : 0) : kurs;
     var hatBestand = !!p && num(p.stueck) > 0, vk = hatBestand && S.pr.modus !== 'kauf', bekannt = !!p && (hatBestand || p.beobachten);
@@ -323,17 +325,17 @@
     var wahlKarte = '<section class="card">' + artWahl() + '<p class="feld mt">Zeitraum</p>' + zeit + '</section>';
     if (!S.el) return { band: kopf, main: wahlKarte + '<p class="lade" style="padding-top:40px">Lade …</p>' };
     if (!S.el.length) return { band: kopf, main: wahlKarte + '<p class="mut">Es sind noch keine ETFs angelegt.</p>' };
-    var imDepot = {}; S.pos.forEach(function (p) { if (num(p.stueck) > 0 || p.beobachten) imDepot[p.symbol] = true; });
+    var imDepot = {}; S.pos.forEach(function (p) { if (num(p.stueck) > 0 || p.beobachten) { imDepot[p.symbol] = true; if (p.isin) imDepot[p.isin] = true; } });
     var stand = S.el.reduce(function (d, e) { return e.tag && e.tag > d ? e.tag : d; }, ''), stammStand = S.el.reduce(function (d, e) { return e.stand > d ? e.stand : d; }, '');
     return {
       band: kopf,
-      main: wahlKarte + THEMEN.map(function (t) {
+      main: wahlKarte + etfThemen().map(function (t) {
         var a = S.el.filter(function (e) { return e.thema === t; });
         return a.length ? '<section class="card"><h3>' + esc(t) + '</h3>' + a.map(function (e) {
           var v = e[o.zeit];
           return '<div class="aktie"><button type="button" class="nackt z1" data-act="pruefen" data-symbol="' + esc(e.symbol) + '"><b>' + esc(etfKurz(e.name)) + '</b><span class="nw ' + (hat(v) ? cls(v) : 'mut') + '"><b>' + (hat(v) ? pct(v * 100, true, 1) : 'zu neu') + '</b></span></button>' +
             '<div class="z2"><span class="mut">Kosten ' + nf(e.ter, 2) + ' % im Jahr, ' + esc(e.ertrag) + (hat(e.top10_prozent) ? ', Top 10: ' + nf(e.top10_prozent, 0) + ' %' : '') + (e.meldestatus !== 'meldend' ? ', Meldestatus prüfen' : '') + '</span>' +
-            (inhaber() && !imDepot[e.symbol] ? '<button type="button" class="text" data-act="etf-beob" data-symbol="' + esc(e.symbol) + '" aria-label="' + esc(etfKurz(e.name)) + ' beobachten">Beobachten</button>' : imDepot[e.symbol] ? '<span class="mut">im Depot oder beobachtet</span>' : '') + '</div></div>';
+            (inhaber() && !imDepot[e.symbol] && !imDepot[e.isin] ? '<button type="button" class="text" data-act="etf-beob" data-symbol="' + esc(e.symbol) + '" aria-label="' + esc(etfKurz(e.name)) + ' beobachten">Beobachten</button>' : imDepot[e.symbol] || imDepot[e.isin] ? '<span class="mut">im Depot oder beobachtet</span>' : '') + '</div></div>';
         }).join('') + '</section>' : '';
       }).join('') +
         '<p class="note">' + S.el.length + ' ETFs, Schlusskurse vom ' + esc(L.datum(stand)) + '. Die Zahl rechts ist die Veränderung über ' + ZEITRAUM[o.zeit] + '. Kosten, Inhalt und Meldestatus stammen von justETF, Stand ' + esc(L.datum(stammStand)) + '. Den Meldestatus für Österreich hat die App nicht selbst bei der OeKB geprüft, bitte vor dem Kauf nachsehen. ' +
@@ -729,7 +731,7 @@
     var max = Math.max.apply(null, zeilen.map(function (z) { return Math.abs(z.mitte); }).concat(0.01));
     var stand = liste.reduce(function (d, m) { return m.tag > d ? m.tag : d; }, '');
     var seg = function (attr, werte, aktiv, label) { return '<div class="seg" role="group" aria-label="' + label + '">' + Object.keys(werte).map(function (k) { return '<button type="button" data-' + attr + '="' + k + '" aria-pressed="' + (aktiv === k) + '">' + werte[k] + '</button>'; }).join('') + '</div>'; };
-    var imDepot = {}; S.pos.forEach(function (p) { if (num(p.stueck) > 0 || p.beobachten) imDepot[p.symbol] = true; });
+    var imDepot = {}; S.pos.forEach(function (p) { if (num(p.stueck) > 0 || p.beobachten) { imDepot[p.symbol] = true; if (p.isin) imDepot[p.isin] = true; } });
     var vor30 = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
     var neuDa = function (m) { return m.herkunft && m.herkunft !== 'liste' && m.aufgenommen >= vor30; };
     var neue = liste.filter(neuDa).sort(function (x, y) { return x.aufgenommen < y.aufgenommen ? 1 : -1; }).slice(0, 12);
@@ -1089,10 +1091,10 @@
     var sym = S.pr.symbol;
     etfListeLaden();
     if (!sym) return pruefStart();
-    if (!S.el) return { band: '<a class="zurueck" href="#pruefen">‹ Andere Aktie</a><h1>' + esc(sym) + '</h1>', main: '<p class="lade" style="padding-top:60px">Lade …</p>' };
+    if (!S.el) return { band: '<h1>' + esc(sym) + '</h1>', main: '<p class="lade" style="padding-top:60px">Lade …</p>' };
     if (etfVon(sym)) return vPruefenEtf(etfVon(sym));
     divLaden([sym]); etfLaden(); termineLaden(); spruengeLaden();
-    var zurueck = '<a class="zurueck" href="#pruefen">‹ Andere Aktie</a>', p = S.pos.find(function (x) { return x.symbol === sym; }) || null;
+    var zurueck = '', p = S.pos.find(function (x) { return x.symbol === sym; }) || null;
     if (!S.markt || !S.lage) return { band: zurueck + '<h1>' + esc(p ? p.name : sym) + '</h1>', main: '<p class="lade" style="padding-top:60px">Lade …</p>' };
     var m = S.markt.find(function (x) { return x.symbol === sym; }) || null;
     if (!m && !p) return { band: zurueck + '<h1>Prüfen</h1>', main: '<div class="card"><h3>Keine Daten</h3><p class="mut" style="margin:0">Zu „' + esc(sym) + '“ gibt es in der App keine Daten.</p></div>' };
@@ -1218,6 +1220,31 @@
       return '<a href="#' + x[0] + '"' + (da === x[0] ? ' aria-current="page"' : '') + '><svg viewBox="0 0 24 24">' + IC[x[0]] + '</svg>' + x[1] + (x[0] === 'alarme' && S.view !== 'alarme' && ungelesen() ? '<span class="neu" aria-label="Neue Meldung"></span>' : '') + '</a>';
     }).join('') + '</div></nav>';
   }
+  /* ---------- Zurück: eigener Verlauf der besuchten Seiten (auch für die Zurück-Taste des Handys) ----------
+     Jede Seite merkt sich, wie weit sie hinuntergescrollt war; beim Zurückgehen steht man wieder an derselben Stelle. */
+  var VERLAUF = [], NAMEN = { depot: 'Depot', markt: 'Markt', pruefen: 'Prüfen', rechner: 'Rechner', alarme: 'Alarme', mehr: 'Mehr', meldungen: 'Alarme' };
+  function seiteName(h) {
+    if (h.indexOf('pruefen/') === 0) { var sym = ''; try { sym = decodeURIComponent(h.slice(8).split('/')[0]); } catch (e) { sym = ''; } var e = etfVon(sym), p = S.pos.find(function (x) { return x.symbol === sym; }); return e ? etfKurz(e.name) : p ? p.name : sym || 'Prüfen'; }
+    return NAMEN[h] || 'Depot';
+  }
+  function zurueckKnopf() {
+    var ziel = VERLAUF.length > 1 ? VERLAUF[VERLAUF.length - 2].h : S.view === 'pruefen' && S.pr.symbol ? 'pruefen' : S.view === 'rechner' ? 'pruefen' : null;
+    if (!ziel) return '';
+    var n = seiteName(ziel); if (n.length > 28) n = n.slice(0, 27) + '…';
+    return '<button type="button" class="zurueck" data-act="zurueck" aria-label="Zurück zu ' + esc(n) + '">‹ ' + esc(n) + '</button>';
+  }
+  function zurueck() {
+    if (VERLAUF.length > 1) { history.back(); return; }
+    location.hash = '#' + (S.view === 'pruefen' || S.view === 'rechner' ? 'pruefen' : 'depot');
+  }
+  function verlaufMerken(h) {
+    var y = 0, vor = VERLAUF[VERLAUF.length - 2];
+    if (VERLAUF.length) VERLAUF[VERLAUF.length - 1].y = window.scrollY;
+    if (vor && vor.h === h) { VERLAUF.pop(); y = vor.y || 0; }
+    else if (!VERLAUF.length || VERLAUF[VERLAUF.length - 1].h !== h) { VERLAUF.push({ h: h, y: 0 }); if (VERLAUF.length > 50) VERLAUF.shift(); }
+    else y = VERLAUF[VERLAUF.length - 1].y || 0;
+    return y;
+  }
   function render() {
     ro.disconnect();
     if (!S.sitzung) {
@@ -1234,7 +1261,7 @@
       return;
     }
     var v = (VIEWS[S.view] || vDepot)(), breit = v.breit ? ' breit' : '', y = window.scrollY;
-    app.innerHTML = '<header class="band"><div class="wrap' + breit + '">' + v.band + '</div></header><main class="wrap' + breit + '">' + v.main + '</main>' + tabs();
+    app.innerHTML = '<header class="band"><div class="wrap' + breit + '">' + zurueckKnopf() + v.band + '</div></header><main class="wrap' + breit + '">' + v.main + '</main>' + tabs();
     app.querySelectorAll('svg[data-zeichne]').forEach(function (s) { ro.observe(s); });
     if (v.nach) v.nach();
     kurvenFinger();
@@ -1242,7 +1269,8 @@
   }
   function route() {
     var h = (location.hash || '#depot').slice(1);
-    if (h === 'meldungen') { S.view = 'alarme'; render(); var m = $('#meldungen'); if (m) m.scrollIntoView(); return; }
+    if (h !== 'geteilt' && h !== 'meldungen') { var yZiel = verlaufMerken(h); setTimeout(function () { window.scrollTo(0, yZiel); }, 0); }
+    if (h === 'meldungen') { verlaufMerken(h); S.view = 'alarme'; render(); var m = $('#meldungen'); if (m) m.scrollIntoView(); return; }
     if (h === 'geteilt') { history.replaceState(null, '', '#depot'); S.view = 'depot'; render(); geteilt(); return; }
     if (h === 'pruefen' || h.indexOf('pruefen/') === 0) {
       var teile = h.slice(8).split('/'), sym = ''; try { sym = decodeURIComponent(teile[0] || ''); } catch (e) { sym = ''; }
@@ -1250,9 +1278,9 @@
       if ((sym || null) !== S.pr.symbol) { S.pr.modus = null; S.pr.zeit = S.pr.zeitNeu || zw; }
       else if (zw) S.pr.zeit = zw;
       S.pr.zeitNeu = null;
-      S.pr.symbol = sym || null; S.view = 'pruefen'; render(); window.scrollTo(0, 0); return;
+      S.pr.symbol = sym || null; S.view = 'pruefen'; window.scrollTo(0, 0); render(); return;
     }
-    S.view = VIEWS[h] ? h : 'depot'; render(); window.scrollTo(0, 0);
+    S.view = VIEWS[h] ? h : 'depot'; window.scrollTo(0, 0); render();
   }
 
   /* ---------- Order eintragen (Blatt) ---------- */
@@ -1407,6 +1435,7 @@
       }
       orderNeu(vor);
     },
+    zurueck: function () { zurueck(); },
     'order-zurueck': function () { if (S.order) { S.order.frage = false; orderBlatt(); } },
     'blatt-zu': schliesse,
     pruefen: function (d) {

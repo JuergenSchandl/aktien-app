@@ -212,7 +212,8 @@ button.nackt .mut { display: block; font-weight: 400; }
 #p-treffer .wahl:first-child { margin-top: 8px; }
 .pfeil { color: var(--mut); font-size: 22px; line-height: 1; flex: none; }
 .liste a.zeile > span { color: var(--mut); font-size: 22px; line-height: 1; }
-a.zurueck { display: inline-block; margin-bottom: 10px; color: #d4ebea; font-size: 15px; text-decoration: none; min-height: 28px; }
+.band .zurueck { display: inline-flex; align-items: center; margin: 0 0 12px -10px; padding: 6px 12px 6px 10px; min-height: 40px; border: 0; border-radius: 99px; background: #ffffff1a; color: #fff; font: 500 15px/1.2 var(--sans, inherit); text-decoration: none; cursor: pointer; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.band .zurueck:hover, .band .zurueck:focus-visible { background: #ffffff33; }
 .kv.drei { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .skala { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 16px 0 4px; }
 .skala i { height: 10px; border-radius: 3px; background: var(--pan); }
