@@ -3,7 +3,7 @@
    Wer nur Lesezugriff hat, sieht alles, kann aber nichts ändern; das sichert die Datenbank ab, nicht diese Datei. */
 (function () {
   'use strict';
-  var VERSION = '11';
+  var VERSION = '12';
   var CFG = window.AKTIEN_CONFIG, sb = window.supabase.createClient(CFG.url, CFG.key);
   var nf = L.nf, eur = L.eur, pct = L.pct, cls = L.cls, esc = L.esc, num = L.num;
   var BOERSEN = { WIEN: 'Wien', XETRA: 'Xetra', NYSE: 'NYSE', NASDAQ: 'NASDAQ', SONST: 'Andere Börse' };
@@ -439,7 +439,8 @@
     var sigma = num(kz.sigma_tag), s200 = num(kz.schnitt200);
     return '<article class="card">' + kopf +
       (function () {
-        var z = S.dz[p.symbol] || 'heute', wahl = [['heute', 'Heute', 'Heute'], ['m1', '1 M', '1 Monat'], ['m6', '6 M', '6 Monate'], ['j1', '1 J', '1 Jahr'], ['j5', '5 J', '5 Jahre']];
+        var z = S.dz[p.symbol] || 'heute', wahl = [['heute', 'Heute', 'Heute']].concat(p.erster_kauf ? [['kauf', 'Kauf', 'Seit deinem Kauf']] : [], [['m1', '1 M', '1 Monat'], ['m6', '6 M', '6 Monate'], ['j1', '1 J', '1 Jahr'], ['j5', '5 J', '5 Jahre']]);
+        if (z === 'kauf' && !p.erster_kauf) z = 'heute';
         return '<div class="seg zeitwahl klein" role="group" aria-label="Zeitraum der Kurve">' + wahl.map(function (w) { return '<button type="button" data-dzeit="' + w[0] + '" data-dsym="' + esc(p.symbol) + '" aria-label="' + w[2] + '" aria-pressed="' + (w[0] === z) + '">' + w[1] + '</button>'; }).join('') + '</div>' +
           (z === 'heute' ? '<div class="spark"><svg data-zeichne="spark" data-id="' + id + '" role="img" aria-label="Kursverlauf heute"></svg></div>'
             : kurveTeil(p.symbol, p, p.waehrung, num(p.kurs), true, z, 'd' + id, true));
@@ -940,7 +941,24 @@
   }
 
   /* ---------- Kursverlauf im Lagebild: 1 Monat bis 5 Jahre, mit Kaufkurs ---------- */
-  var KZEIT = { m1: ['1 Monat', 31, 'im letzten Monat'], m6: ['6 Monate', 183, 'in 6 Monaten'], j1: ['1 Jahr', 366, 'in 12 Monaten'], j5: ['5 Jahre', 1830, 'in 5 Jahren'] };
+  var KZEIT = { kauf: ['Seit Kauf', null, 'seit deinem Kauf'], m1: ['1 Monat', 31, 'im letzten Monat'], m6: ['6 Monate', 183, 'in 6 Monaten'], j1: ['1 Jahr', 366, 'in 12 Monaten'], j5: ['5 Jahre', 1830, 'in 5 Jahren'] };
+  /* Euro/Dollar-Kurse, um einen Kaufkurs in die Währung der Kurve umzurechnen */
+  async function fxLaden() {
+    if (S.fx) return;
+    S.fx = { laedt: true };
+    try {
+      var r = await q(sb.from('kurs_tage').select('tag,schluss').eq('symbol', 'EURUSD=X').gte('tag', isoVor(KZEIT.j5[1] + 7)).order('tag', { ascending: false }).limit(1000));
+      var m = {}; (r || []).forEach(function (x) { if (num(x.schluss) > 0) m[x.tag] = num(x.schluss); });
+      S.fx = { tage: Object.keys(m).sort(), m: m };
+    } catch (e) { S.fx = { tage: [], m: {}, fehler: true }; }
+    if (S.view === 'depot' || S.view === 'pruefen') render();
+  }
+  function fxAm(tag) {
+    if (!S.fx || !S.fx.tage) return null;
+    var t = S.fx.tage, best = null;
+    for (var i = 0; i < t.length && t[i] <= tag; i++) best = t[i];
+    return best ? S.fx.m[best] : t.length ? S.fx.m[t[0]] : null;
+  }
   async function kurveLaden(sym) {
     if (S.kurve[sym]) return;
     S.kurve[sym] = { laedt: true, rows: [] };
@@ -953,11 +971,26 @@
     if (S.view === 'depot' || (S.view === 'pruefen' && S.pr.symbol === sym)) render();
   }
   /* Durchschnittlicher Kaufkurs in der Währung der Aktie (aus den eigenen Käufen) */
+  /* Ein Kurs ist in Euro, wenn Stück mal Kurs den Kurswert in Euro ergibt (die Abrechnung kann eine andere Währung nennen) */
+  function kursWaehrung(t) {
+    var kw = num(t.kurswert_eur), roh = num(t.stueck) * num(t.kurs);
+    return kw > 0 && roh > 0 && Math.abs(roh / kw - 1) < 0.01 ? 'EUR' : (t.waehrung || 'EUR');
+  }
   function kaufkurs(p) {
     if (!p || !(num(p.stueck) > 0)) return null;
-    var st = 0, w = 0;
-    (S.trades || []).forEach(function (t) { if (String(t.wertpapier_id) === String(p.wertpapier_id) && t.art === 'kauf') { st += num(t.stueck); w += num(t.stueck) * num(t.kurs); } });
-    return st > 0 ? w / st : null;
+    var st = 0, w = 0, ziel = p.waehrung || 'EUR', fehlt = false;
+    (S.trades || []).forEach(function (t) {
+      if (String(t.wertpapier_id) !== String(p.wertpapier_id) || t.art !== 'kauf') return;
+      var k = num(t.kurs), von = kursWaehrung(t);
+      if (von !== ziel) {
+        fxLaden(); var fx = fxAm(t.datum);
+        if (!fx) { fehlt = true; return; }
+        k = von === 'EUR' && ziel === 'USD' ? k * fx : von === 'USD' && ziel === 'EUR' ? k / fx : NaN;
+        if (!(k > 0)) { fehlt = true; return; }
+      }
+      st += num(t.stueck); w += num(t.stueck) * k;
+    });
+    return st > 0 && !fehlt ? w / st : null;
   }
   /* Kursverlauf als Baustein: kid unterscheidet mehrere Kurven auf einer Seite, kompakt für die Depotkarte */
   function kurveTeil(sym, p, waehrung, kurs, live, z, kid, kompakt) {
@@ -965,14 +998,21 @@
     var kd = S.kurve[sym], hoehe = kompakt ? ' style="height:130px"' : '';
     delete S.kpts[kid];
     if (!kd || kd.laedt) return '<div class="kurve leer"' + hoehe + '><span class="mut">Lade …</span></div>';
-    var ab = isoVor(KZEIT[z][1]), pts = kd.rows.filter(function (r) { return r.tag >= ab; }), heute = L.heute();
+    var seitKauf = z === 'kauf' && p && p.erster_kauf, kk0 = seitKauf ? kaufkurs(p) : null;
+    if (seitKauf && !kk0) return '<p class="mut" style="margin:12px 0 0">' + (S.fx && S.fx.laedt ? 'Lade …' : 'Für diese Position fehlt ein Kaufkurs aus einer Abrechnung.') + '</p>';
+    var ab = seitKauf ? p.erster_kauf : isoVor(KZEIT[z][1]), heute = L.heute();
+    var pts = kd.rows.filter(function (r) { return seitKauf ? r.tag > ab : r.tag >= ab; });
+    /* Seit Kauf beginnt die Kurve beim eigenen Kaufkurs; danach folgen die Schlusskurse */
+    if (seitKauf) pts = [{ tag: ab, k: kk0, kauf: true }].concat(pts);
     if (live && kurs > 0) {
-      if (pts.length && pts[pts.length - 1].tag === heute) pts[pts.length - 1] = { tag: heute, k: kurs, live: true };
+      if (pts.length && pts[pts.length - 1].tag === heute && !pts[pts.length - 1].kauf) pts[pts.length - 1] = { tag: heute, k: kurs, live: true };
       else if (pts.length) pts = pts.concat([{ tag: heute, k: kurs, live: true }]);
     }
     if (pts.length < 2) return '<p class="mut" style="margin:12px 0 0">' + (kd.fehler ? 'Der Kursverlauf konnte nicht geladen werden.' : 'Für diesen Zeitraum gibt es noch keine Kurse.') + '</p>';
     var kk = kaufkurs(p), werte = pts.map(function (x) { return x.k; }), lo = Math.min.apply(null, werte), hi = Math.max.apply(null, werte);
-    var iHoch = werte.indexOf(hi), iTief = werte.indexOf(lo);
+    /* Höchster und tiefster Kurs nur aus Börsenkursen, nicht aus dem eigenen Kaufkurs am Anfang */
+    var iHoch = -1, iTief = -1;
+    pts.forEach(function (x, i) { if (x.kauf && pts.length > 2) return; if (iHoch < 0 || x.k > pts[iHoch].k) iHoch = i; if (iTief < 0 || x.k < pts[iTief].k) iTief = i; });
     if (kk) { lo = Math.min(lo, kk); hi = Math.max(hi, kk); }
     var rand = (hi - lo) * 0.08 || hi * 0.02; lo -= rand; hi += rand;
     var n = pts.length, X = function (i) { return i / (n - 1) * 600; }, Y = function (v) { return 200 - (v - lo) / (hi - lo) * 200; };
@@ -980,28 +1020,32 @@
     var iKauf = -1;
     if (p && p.erster_kauf && p.erster_kauf >= pts[0].tag) pts.some(function (x, i) { if (x.tag >= p.erster_kauf) { iKauf = i; return true; } return false; });
     var v = pts[n - 1].k / pts[0].k - 1, dat = function (t) { return L.datum(t); };
-    var info = '<b class="' + cls(v) + '">' + pct(v * 100, true, 1) + '</b> ' + KZEIT[z][2] + ' <span class="mut nw">von ' + L.geld(pts[0].k, waehrung) + ' auf ' + L.geld(pts[n - 1].k, waehrung) + '</span>';
+    var info = '<b class="' + cls(v) + '">' + pct(v * 100, true, 1) + '</b> ' + (seitKauf ? 'seit deinem Kauf am ' + esc(dat(ab)) : KZEIT[z][2]) + ' <span class="mut nw">von ' + (seitKauf ? 'Kaufkurs ' : '') + L.geld(pts[0].k, waehrung) + ' auf ' + L.geld(pts[n - 1].k, waehrung) + '</span>';
+    var tageSeit = seitKauf ? pts.filter(function (x) { return !x.kauf && !x.live; }).length : 0;
+    var kurzHinweis = seitKauf && tageSeit < 5 ? '<p class="mut" style="margin:6px 0 0">' + (tageSeit === 0 ? 'Der Kauf ist ganz frisch, die Kurve zeigt nur deinen Kaufkurs und den Kurs jetzt.' : 'Erst ' + (tageSeit === 1 ? 'ein Handelstag' : tageSeit + ' Handelstage') + ' seit dem Kauf, die Kurve ist noch kurz.') + '</p>' : '';
+    var waehrHinweis = seitKauf && waehrung === 'USD' ? '<p class="mut" style="margin:6px 0 0">Kurve in Dollar; dein Kaufkurs in Euro ist zum Kurs vom Kauftag umgerechnet. In Euro kann das Ergebnis wegen des Wechselkurses anders aussehen.</p>' : '';
     S.kpts[kid] = { pts: pts, lo: lo, hi: hi, w: waehrung, kk: kk, info: info };
     return '<p class="kinfo" id="ki-' + kid + '" aria-live="polite">' + info + '</p>' +
       '<div class="kurve" data-kid="' + kid + '"' + hoehe + ' role="img" aria-label="Kursverlauf ' + KZEIT[z][0] + ': von ' + L.geld(pts[0].k, waehrung) + ' auf ' + L.geld(pts[n - 1].k, waehrung) + '">' +
       '<svg viewBox="0 0 600 200" preserveAspectRatio="none" aria-hidden="true"><path class="flaeche" d="' + linie + 'L600 200L0 200Z"/>' +
-      (kk ? '<path class="kauf" d="M0 ' + Y(kk).toFixed(1) + 'H600"/>' : '') + (iKauf >= 0 ? '<path class="kaufdatum" d="M' + X(iKauf).toFixed(1) + ' 0V200"/>' : '') +
+      (kk ? '<path class="kauf" d="M0 ' + Y(kk).toFixed(1) + 'H600"/>' : '') + (iKauf > 0 ? '<path class="kaufdatum" d="M' + X(iKauf).toFixed(1) + ' 0V200"/>' : '') +
       '<path class="linie" d="' + linie + '"/></svg>' +
       '<span class="kmarke" style="left:' + (iHoch / (n - 1) * 100).toFixed(1) + '%;top:' + (Y(pts[iHoch].k) / 2).toFixed(1) + '%"></span>' +
       '<span class="kmarke" style="left:' + (iTief / (n - 1) * 100).toFixed(1) + '%;top:' + (Y(pts[iTief].k) / 2).toFixed(1) + '%"></span>' +
       '<i class="kstrich" hidden></i><i class="kpunkt" hidden></i></div>' +
       '<div class="kurve-t"><span>' + dat(pts[0].tag) + '</span><span>' + (pts[n - 1].live ? 'jetzt' : dat(pts[n - 1].tag)) + '</span></div>' +
       (kompakt
-        ? '<p class="mut kleg">' + (kk ? '<svg class="leg-kauf" viewBox="0 0 24 4" aria-hidden="true"><path d="M0 2H24"/></svg>' : '') + '<span>' + (kk ? 'Dein Kaufkurs ' + L.geld(kk, waehrung) + '. ' : '') + 'Höchster Kurs ' + L.geld(pts[iHoch].k, waehrung) + ', tiefster ' + L.geld(pts[iTief].k, waehrung) + '.</span></p>'
+        ? '<p class="mut kleg">' + (kk ? '<svg class="leg-kauf" viewBox="0 0 24 4" aria-hidden="true"><path d="M0 2H24"/></svg>' : '') + '<span>' + (kk ? 'Dein Kaufkurs ' + L.geld(kk, waehrung) + '. ' : '') + 'Höchster Kurs ' + L.geld(pts[iHoch].k, waehrung) + ', tiefster ' + L.geld(pts[iTief].k, waehrung) + '.</span></p>' + kurzHinweis + waehrHinweis
         : '<dl class="kv" style="margin-top:10px"><div><dt>Höchster Kurs</dt><dd>' + L.geld(pts[iHoch].k, waehrung) + ' <span class="mut nw">am ' + dat(pts[iHoch].tag) + '</span></dd></div>' +
           '<div><dt>Tiefster Kurs</dt><dd>' + L.geld(pts[iTief].k, waehrung) + ' <span class="mut nw">am ' + dat(pts[iTief].tag) + '</span></dd></div></dl>' +
           groessteBewegungen(pts, z) +
-          (kk ? '<p class="mut kleg"><svg class="leg-kauf" viewBox="0 0 24 4" aria-hidden="true"><path d="M0 2H24"/></svg>Dein Kaufkurs ' + L.geld(kk, waehrung) + (iKauf >= 0 ? '. Die senkrechte Linie ist dein Kaufdatum.' : '') + '</p>' : '') +
+          (kk ? '<p class="mut kleg"><svg class="leg-kauf" viewBox="0 0 24 4" aria-hidden="true"><path d="M0 2H24"/></svg>Dein Kaufkurs ' + L.geld(kk, waehrung) + (iKauf > 0 ? '. Die senkrechte Linie ist dein Kaufdatum.' : '') + '</p>' : '') + kurzHinweis + waehrHinweis +
           '<p class="mut" style="margin:6px 0 0">Mit dem Finger über die Kurve fahren, um den Kurs an einem Tag zu sehen. Schlusskurse der Börse' + (live ? ', der letzte Punkt ist der aktuelle Kurs' : '') + '.</p>');
   }
   function kurveKarte(sym, p, waehrung, kurs, live) {
-    var sp = sprungVon(sym), z = S.pr.zeit === 'h' || KZEIT[S.pr.zeit] ? S.pr.zeit : sp && sp.tag === L.heute() ? 'h' : 'm6';
-    var wahl = [['h', 'Heute', 'Heute'], ['m1', '1 M', '1 Monat'], ['m6', '6 M', '6 Monate'], ['j1', '1 J', '1 Jahr'], ['j5', '5 J', '5 Jahre']];
+    var mitKauf = !!(p && num(p.stueck) > 0 && p.erster_kauf);
+    var sp = sprungVon(sym), z = S.pr.zeit === 'h' || (KZEIT[S.pr.zeit] && (S.pr.zeit !== 'kauf' || mitKauf)) ? S.pr.zeit : sp && sp.tag === L.heute() ? 'h' : 'm6';
+    var wahl = [['h', 'Heute', 'Heute']].concat(mitKauf ? [['kauf', 'Kauf', 'Seit deinem Kauf']] : [], [['m1', '1 M', '1 Monat'], ['m6', '6 M', '6 Monate'], ['j1', '1 J', '1 Jahr'], ['j5', '5 J', '5 Jahre']]);
     return '<section class="card"><h3>Kursverlauf</h3><div class="seg zeitwahl" role="group" aria-label="Zeitraum">' +
       wahl.map(function (w) { return '<button type="button" data-kzeit="' + w[0] + '" aria-pressed="' + (w[0] === z) + '" aria-label="' + w[2] + '">' + w[1] + '</button>'; }).join('') + '</div>' +
       (z === 'h' ? intraTeil(sym, waehrung, 'lagebild') : kurveTeil(sym, p, waehrung, kurs, live, z, 'lagebild', false)) + '</section>';
