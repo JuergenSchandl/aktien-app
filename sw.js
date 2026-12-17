@@ -3,7 +3,7 @@
    2. Eine in George geteilte Abrechnung (PDF) wird angenommen und an die App weitergereicht.
    3. Mitteilungen aufs Handy anzeigen und beim Antippen die App öffnen.
    Kurse und Depotdaten werden nie zwischengespeichert: lieber keine Zahl als eine alte. */
-const HUELLE = 'aktien-huelle-12';
+const HUELLE = 'aktien-huelle-13';
 const GETEILT = 'aktien-geteilt';
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -34,7 +34,12 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     const c = await caches.open(HUELLE);
     try {
-      const res = await fetch(req);
+      /* Eigene Dateien immer beim Server nachfragen (sonst hält der Browser die Startseite bis zu 10 Minuten
+         und eine neue Version kommt verspätet). Ist nichts neu, antwortet der Server kurz mit „unverändert“. */
+      const eigen = url.origin === location.origin;
+      const res = eigen
+        ? await fetch(req.mode === 'navigate' ? url.href : req, { cache: 'no-cache', credentials: 'same-origin' })
+        : await fetch(req);
       if (res.ok || res.type === 'opaque') c.put(req, res.clone());
       return res;
     } catch (err) {
