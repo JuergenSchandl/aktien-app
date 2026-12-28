@@ -3,7 +3,7 @@
    Wer nur Lesezugriff hat, sieht alles, kann aber nichts ändern; das sichert die Datenbank ab, nicht diese Datei. */
 (function () {
   'use strict';
-  var VERSION = '13';
+  var VERSION = '14';
   var CFG = window.AKTIEN_CONFIG, sb = window.supabase.createClient(CFG.url, CFG.key);
   var nf = L.nf, eur = L.eur, pct = L.pct, cls = L.cls, esc = L.esc, num = L.num;
   var BOERSEN = { WIEN: 'Wien', XETRA: 'Xetra', NYSE: 'NYSE', NASDAQ: 'NASDAQ', SONST: 'Andere Börse' };
@@ -13,7 +13,7 @@
     pos: [], alarme: [], kz: {}, einst: {}, meldungen: [], trades: [], genutzt: 0,
     rechner: { boerse: 'WIEN', betrag: 5000, wochen: 4, ziel: 5 }, offen: {}, order: null, push: 'unbekannt', dreht: false,
     markt: null, mk: { zeit: 'm126', gruppe: 'alle', offen: null, art: 'aktien' },
-    lage: null, pr: { symbol: null, betrag: 5000, such: '', modus: null, zeit: null, zeitNeu: null }, div: {}, etf: null, kurve: {}, kpts: {}, dz: {}, spruenge: null, intra: {}, el: null, es: {}
+    lage: null, pr: { symbol: null, betrag: 5000, such: '', modus: null, zeit: null, zeitNeu: null }, div: {}, etf: null, kurve: {}, kpts: {}, dz: {}, spruenge: null, intra: {}, el: null, es: {}, gold: null, goldWp: null, gk: null
   };
   var app = document.getElementById('app'), blatt = null, tt = null;
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -32,7 +32,13 @@
   function q(p) { return p.then(function (r) { if (r.error) throw r.error; return r.data; }); }
   function inhaber() { return !!S.me && S.me.rolle === 'inhaber'; }
   function kond() { return S.einst.konditionen || {}; }
-  function wp(id) { return S.pos.find(function (p) { return String(p.wertpapier_id) === String(id); }) || null; }
+  /* Gold (Kürzel GOLD_G) liegt nicht im Bankdepot: Es steht nicht in S.pos, nur Warnungen und Zeichnungen finden es */
+  var GOLD = 'GOLD_G', UNZE = 31.1034768;
+  function wp(id) {
+    if (id === 'gold') return goldPos();
+    return mitGold().find(function (p) { return String(p.wertpapier_id) === String(id); }) || null;
+  }
+  function mitGold() { return S.goldWp ? S.pos.concat([S.goldWp]) : S.pos; }
   function bestand() { return S.pos.filter(function (p) { return num(p.stueck) > 0; }); }
   function runden(x) { return Math.round(x * 100) / 100; }
   function meldung(e) { return (e && (e.message || e.error_description)) || 'Das hat nicht geklappt.'; }
@@ -72,9 +78,14 @@
         q(sb.from('kennzahlen').select('*')),
         q(sb.from('meldungen').select('*').order('zeit', { ascending: false }).limit(30)),
         q(sb.from('trades').select('*').order('datum', { ascending: false }).order('created_at', { ascending: false })),
-        q(sb.rpc('genutzt', { p_jahr: new Date().getFullYear() }))
+        q(sb.rpc('genutzt', { p_jahr: new Date().getFullYear() })),
+        /* Gold darf das Depot nie aufhalten: Fehlt etwas, bleibt nur die Goldkarte leer */
+        q(sb.from('kurse').select('kurs,vortag,zeit,verlauf').eq('symbol', GOLD).maybeSingle()).catch(function () { return null; }),
+        q(sb.from('gold_kaeufe').select('*').order('datum', { ascending: false }).order('created_at', { ascending: false })).catch(function () { return null; })
       ]);
-      S.me = r[0] || null; S.pos = r[1] || []; S.alarme = r[2] || [];
+      S.me = r[0] || null; S.alarme = r[2] || [];
+      S.pos = (r[1] || []).filter(function (p) { return p.symbol !== GOLD; }); S.goldWp = (r[1] || []).find(function (p) { return p.symbol === GOLD; }) || null;
+      S.gold = r[8] || null; S.goldKaeufe = r[9];
       S.einst = {}; (r[3] || []).forEach(function (e) { S.einst[e.key] = e.value; });
       S.kz = {}; (r[4] || []).forEach(function (k) { S.kz[k.symbol] = k; });
       S.meldungen = r[5] || []; S.trades = r[6] || []; S.genutzt = num(r[7]);
@@ -108,14 +119,14 @@
         '<polyline class="linie" points="' + pts + '"/>';
       return;
     }
-    var jetzt = num(p.kurs_eur), ein = num(p.einstand), be = num(p.breakeven_eur);
-    var al = p.waehrung === 'USD' ? [] : S.alarme.filter(function (a) { return String(a.wertpapier_id) === String(p.wertpapier_id) && a.aktiv && !a.ausgeloest_am && (a.art === 'unter' || a.art === 'ueber') && num(a.wert) > 0; });
+    var jetzt = num(p.kurs_eur), ein = num(p.einstand), be = p.gold ? ein : num(p.breakeven_eur);
+    var al = p.waehrung === 'USD' ? [] : S.alarme.filter(function (a) { return String(a.wertpapier_id) === String(p.gold ? p.alarmId : p.wertpapier_id) && a.aktiv && !a.ausgeloest_am && (a.art === 'unter' || a.art === 'ueber') && num(a.wert) > 0; });
     var vs = [jetzt, ein, be].concat(al.map(function (a) { return num(a.wert); })), mn = Math.min.apply(null, vs), mx = Math.max.apply(null, vs), pd = (mx - mn) * 0.08 || jetzt * 0.05;
     mn -= pd; mx += pd;
     var Lr = 12, Xp = function (x) { return Lr + (x - mn) / (mx - mn) * (W - 2 * Lr); }, Yl = 58, minus = be > jetzt;
     var o = '<line class="achse" x1="' + Lr + '" x2="' + (W - Lr) + '" y1="' + Yl + '" y2="' + Yl + '"/><rect class="' + (minus ? 'luecke-neg' : 'luecke-pos') + '" x="' + Math.min(Xp(jetzt), Xp(be)) + '" y="' + (Yl - 6) + '" width="' + Math.abs(Xp(be) - Xp(jetzt)) + '" height="12" rx="3"/>';
     var e = p.waehrung === 'USD' ? '€\u00a0' : '';
-    var lab = [{ v: ein, t: 'Einstand ' + e + nf(ein), u: 0 }, { v: be, t: 'Break-even ' + e + nf(be), u: 1 }]
+    var lab = (p.gold ? [{ v: ein, t: 'Dein Kaufpreis ' + nf(ein), u: 0 }] : [{ v: ein, t: 'Einstand ' + e + nf(ein), u: 0 }, { v: be, t: 'Break-even ' + e + nf(be), u: 1 }])
       .concat(al.map(function (a) { return { v: num(a.wert), t: 'Alarm ' + nf(a.wert), u: 0 }; })).concat([{ v: jetzt, t: 'Jetzt ' + e + nf(jetzt), u: 1, c: 'jetzt' }]);
     [0, 1].forEach(function (u) {
       var enden = [];
@@ -428,6 +439,111 @@
       '<p class="mut" style="margin:10px 0 0">Aus den Pflichtmitteilungen an die US-Börsenaufsicht. Firmen, die dort nicht melden, fehlen. Für Aktien in deinem Depot und auf der Beobachtungsliste kommt am Vortag und am Tag einer FDA-Entscheidung eine Mitteilung.</p></section>';
   }
 
+  /* ---------- Gold: Kurs in Euro je Gramm und eigene Käufe (Münzen, Barren) ----------
+     Der Kurs steht unter GOLD_G in kurse und kurs_tage (private.gold_live, private.gold_tage), die Käufe in gold_kaeufe.
+     Gold zählt nicht zum Depotwert, damit dieser weiter zu George passt. */
+  var GOLDSTUECKE = [
+    ['Wiener Philharmoniker, 1 Unze', UNZE], ['Wiener Philharmoniker, 1/2 Unze', UNZE / 2], ['Wiener Philharmoniker, 1/4 Unze', UNZE / 4], ['Wiener Philharmoniker, 1/10 Unze', UNZE / 10], ['Wiener Philharmoniker, 1/25 Unze', UNZE / 25],
+    ['Goldmünze, 1 Unze (Krügerrand, Maple Leaf)', UNZE], ['Dukaten, vierfach', 13.7696], ['Dukaten, einfach', 3.4424],
+    ['Goldbarren, 1 g', 1], ['Goldbarren, 2 g', 2], ['Goldbarren, 5 g', 5], ['Goldbarren, 10 g', 10], ['Goldbarren, 20 g', 20], ['Goldbarren, 1 Unze', UNZE], ['Goldbarren, 50 g', 50], ['Goldbarren, 100 g', 100], ['Goldbarren, 250 g', 250]
+  ];
+  function gramm(g) { return nf(g, Math.abs(g * 100 - Math.round(g * 100)) < 1e-6 && g % 1 === 0 ? 0 : 2) + ' g'; }
+  /* Bestand nach Durchschnittspreis, wie public.depot() bei den Aktien */
+  function goldPos() {
+    if (!S.gold || !(num(S.gold.kurs) > 0)) return null;
+    var g = 0, b = 0, ab = null, real = 0;
+    (S.goldKaeufe || []).slice().sort(function (x, y) { return x.datum < y.datum ? -1 : x.datum > y.datum ? 1 : x.art === y.art ? 0 : x.art === 'kauf' ? -1 : 1; }).forEach(function (k) {
+      var m = num(k.anzahl) * num(k.feingramm);
+      if (k.art === 'kauf') { if (!(g > 0)) ab = k.datum; g += m; b += num(k.betrag_eur); return; }
+      if (!(g > 0)) return;
+      var t = Math.min(1, m / g); real += num(k.betrag_eur) - t * b; b -= t * b; g -= t * g;
+      if (g < 1e-6) { g = 0; b = 0; ab = null; }
+    });
+    var k = num(S.gold.kurs);
+    return { gold: true, wertpapier_id: 'gold', alarmId: S.goldWp && S.goldWp.wertpapier_id, symbol: GOLD, name: 'Gold', waehrung: 'EUR', kurs: k, kurs_eur: k, vortag_eur: num(S.gold.vortag), kurs_zeit: S.gold.zeit, verlauf: S.gold.verlauf,
+      stueck: g, bezahlt: b, einstand: g > 0 ? b / g : null, erster_kauf: ab, wert_eur: g > 0 ? g * k : null, realisiert: real };
+  }
+  /* Goldkurs am Kauftag aus der Kurve (höchstens 5 Jahre zurück), für den Aufschlag beim Kauf */
+  function goldAm(tag) {
+    var kd = S.kurve[GOLD], rows = kd && kd.rows, best = null;
+    if (tag === L.heute() && S.gold && num(S.gold.kurs) > 0) return num(S.gold.kurs);
+    if (!rows || !rows.length || rows[0].tag > tag) return null;
+    for (var i = 0; i < rows.length && rows[i].tag <= tag; i++) best = rows[i];
+    return best ? best.k : null;
+  }
+  function goldFrist(k) {
+    var d = new Date(k.datum + 'T12:00:00'); d.setFullYear(d.getFullYear() + 1);
+    var iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    return iso < L.heute() ? 'Seit mehr als einem Jahr in deinem Besitz' : 'Ein Jahr in deinem Besitz ab ' + L.datum(iso);
+  }
+  function goldKaufZeile(k, kurs) {
+    var m = num(k.anzahl) * num(k.feingramm), b = num(k.betrag_eur), kauf = k.art === 'kauf', w = m * kurs, am = kauf ? goldAm(k.datum) : null, auf = am ? b / (m * am) - 1 : null;
+    return '<div class="eintrag"><div><b>' + (kauf ? '' : 'Verkauf: ') + nf(k.anzahl, num(k.anzahl) % 1 ? 2 : 0) + ' × ' + esc(k.bezeichnung) + '</b>' +
+      '<div>' + gramm(m) + ' Feingold, ' + (kauf ? 'bezahlt ' : 'erhalten ') + eur(b) + (kauf ? ', Goldwert jetzt ' + eur(w) + ' <span class="' + cls(w - b) + ' nw">(' + pct((w / b - 1) * 100, true, 1) + ')</span>' : '') + '</div>' +
+      '<div class="mut">' + esc(L.datum(k.datum)) + (k.haendler ? ', ' + esc(k.haendler) : '') + (k.quelle === 'beleg' ? ', aus Rechnung' : '') +
+      (auf !== null ? '. Beim Kauf ' + pct(Math.abs(auf) * 100, false, 1) + (auf >= 0 ? ' über' : ' unter') + ' dem Goldkurs' : '') + (kauf ? '. ' + esc(goldFrist(k)) : '') + '.</div></div>' +
+      (inhaber() ? '<div class="rechts"><button type="button" class="klein" data-act="gold-weg" data-id="' + esc(k.id) + '" aria-label="' + esc(k.bezeichnung) + ' löschen">Löschen</button></div>' : '') + '</div>';
+  }
+  function goldKarte(p) {
+    if (!p) return '';
+    var k = p.kurs, tag = p.vortag_eur > 0 ? (k / p.vortag_eur - 1) * 100 : null, hatGold = p.stueck > 0, kz = S.kz[GOLD] || {}, sigma = num(kz.sigma_tag), s200 = num(kz.schnitt200), gv = hatGold ? p.wert_eur - p.bezahlt : 0, abst = hatGold ? (p.einstand / k - 1) * 100 : 0;
+    if (hatGold) kurveLaden(GOLD);
+    var z = S.dz[GOLD] || 'heute'; if (z === 'kauf' && !hatGold) z = 'heute';
+    var wahl = [['heute', 'Heute', 'Heute']].concat(hatGold ? [['kauf', 'Kauf', 'Seit deinem ersten Kauf']] : [], [['m1', '1 M', '1 Monat'], ['m6', '6 M', '6 Monate'], ['j1', '1 J', '1 Jahr'], ['j5', '5 J', '5 Jahre']]);
+    return '<article class="card" id="gold"><div class="hd"><div><h2>Gold</h2><div class="mut">' + (hatGold ? gramm(p.stueck) + ' Feingold (' + nf(p.stueck / UNZE, 2) + ' Unzen), nicht im Depotwert' : 'Goldkurs in Euro') + '</div></div>' +
+      '<div class="px"><b>' + eur(k) + '</b><span class="mut">je Gramm, ' + (tag === null ? '' : '<span class="' + cls(tag) + '">' + pct(tag) + '</span> heute, ') + 'Stand ' + esc(L.zeit(p.kurs_zeit)) + '</span></div></div>' +
+      '<p style="margin:8px 0 0">1 Unze: <b class="nw">' + eur(k * UNZE) + '</b></p>' +
+      '<div class="seg zeitwahl klein" role="group" aria-label="Zeitraum der Kurve">' + wahl.map(function (w) { return '<button type="button" data-dzeit="' + w[0] + '" data-dsym="' + GOLD + '" aria-label="' + w[2] + '" aria-pressed="' + (w[0] === z) + '">' + w[1] + '</button>'; }).join('') + '</div>' +
+      (z === 'heute' ? '<div class="spark"><svg data-zeichne="spark" data-id="gold" role="img" aria-label="Goldkurs heute"></svg></div>' : kurveTeil(GOLD, p, 'EUR', k, true, z, 'gold', true)) +
+      (hatGold ? '<div class="lad"><svg data-zeichne="leiste" data-id="gold" role="img" aria-label="Goldkurs im Vergleich zu deinem Kaufpreis und Alarmen"></svg></div>' +
+        '<p class="abstand">' + (abst > 0.004 ? 'Der Goldkurs muss noch <b class="neg nw">' + pct(abst, false) + '</b> steigen, bis der Goldwert deinem Kaufpreis entspricht' : 'Der Goldwert liegt <b class="pos nw">' + pct((k / p.einstand - 1) * 100, false) + '</b> über deinem Kaufpreis') + '</p>' +
+        '<dl class="kv"><div><dt>Goldwert jetzt</dt><dd>' + eur(p.wert_eur) + '</dd></div><div><dt>Seit Kauf</dt><dd class="' + cls(gv) + '">' + eur(gv, 1) + ' (' + pct(gv / p.bezahlt * 100, true, 1) + ')</dd></div>' +
+        '<div><dt>Bezahlt</dt><dd>' + eur(p.bezahlt) + '</dd></div><div><dt>Kaufpreis je Gramm</dt><dd>' + eur(p.einstand) + '</dd></div></dl>' : '') +
+      ((S.goldKaeufe || []).length ? '<details class="mehr" data-offen="goldkauf"' + (S.offen.goldkauf ? ' open' : '') + '><summary>Deine Goldkäufe (' + S.goldKaeufe.length + ')</summary>' + S.goldKaeufe.map(function (x) { return goldKaufZeile(x, k); }).join('') +
+        '<p class="mut" style="margin:8px 0 0">Münzen und Barren sind in Österreich nach einem Jahr Besitz in der Regel steuerfrei. Früher verkauft, zählt der Gewinn zum Einkommen, wenn deine Spekulationsgewinne im Jahr über 440 € liegen. Das ist keine Steuerberatung.</p></details>'
+        : S.goldKaeufe ? '<p class="mut" style="margin:12px 0 0">Noch kein Goldkauf eingetragen. Danach siehst du hier, was dein Gold wert ist und wie es seit dem Kauf steht.</p>' : '') +
+      '<details class="mehr" data-offen="goldzahlen"' + (S.offen.goldzahlen ? ' open' : '') + '><summary>Mehr Zahlen</summary><dl class="kv">' +
+      (sigma ? '<div><dt>Übliche Schwankung am Tag</dt><dd>±' + nf(sigma * 100, 1) + ' %</dd></div>' : '') +
+      (s200 ? '<div><dt>200-Tage-Schnitt</dt><dd>' + eur(s200) + (k >= s200 ? ', Kurs liegt darüber' : ', Kurs liegt darunter') + '</dd></div>' : '') +
+      (kz.hoch52 ? '<div class="ganz"><dt>Spanne der letzten 12 Monate, je Gramm</dt><dd>' + eur(kz.tief52) + ' bis ' + eur(kz.hoch52) + '</dd></div>' : '') +
+      (Math.abs(p.realisiert) > 0.004 ? '<div class="ganz"><dt>Ergebnis aus Verkäufen</dt><dd class="' + cls(p.realisiert) + '">' + eur(p.realisiert, 1) + '</dd></div>' : '') + '</dl>' +
+      '<p class="mut" style="margin:8px 0 0">Der Kurs ist der Gold-Terminkurs aus New York, in Euro umgerechnet, etwa 10 Minuten verzögert. Er kann rund ein halbes Prozent vom Tageskurs der Händler abweichen. Beim Verkauf zahlen Händler oft etwas weniger als den reinen Goldwert.</p></details>' +
+      (inhaber() && S.goldKaeufe ? '<div class="reihe"><button type="button" data-act="gold-neu">Goldkauf eintragen</button></div>' : '') + '</article>';
+  }
+  function goldBlatt() {
+    var o = S.gk, eigen = o.stk === 'eigen';
+    oeffne('<form id="goldform" novalidate><div class="kopf"><h2>' + (o.art === 'verkauf' ? 'Goldverkauf eintragen' : 'Goldkauf eintragen') + '</h2><button type="button" class="klein" data-act="blatt-zu">Schließen</button></div>' +
+      '<div class="seg" role="group" aria-label="Kauf oder Verkauf"><button type="button" data-gart="kauf" aria-pressed="' + (o.art === 'kauf') + '">Kauf</button><button type="button" data-gart="verkauf" aria-pressed="' + (o.art === 'verkauf') + '">Verkauf</button></div>' +
+      '<label class="mt" for="g-stk">Münze oder Barren<select id="g-stk" data-g="stk">' + GOLDSTUECKE.map(function (x, i) { return '<option value="' + i + '"' + (String(o.stk) === String(i) ? ' selected' : '') + '>' + esc(x[0]) + '</option>'; }).join('') +
+      '<option value="eigen"' + (eigen ? ' selected' : '') + '>Etwas anderes …</option></select></label>' +
+      '<div class="zwei mt">' + (eigen ? '<label for="g-bez">Bezeichnung<input id="g-bez" data-g="bez" maxlength="120" value="' + esc(o.bez) + '"></label><label for="g-fein">Feingold je Stück in Gramm<input id="g-fein" type="number" min="0" step="any" inputmode="decimal" data-g="fein" value="' + esc(o.fein) + '"></label>' : '') +
+      '<label for="g-anz">Anzahl<input id="g-anz" type="number" min="0" step="any" inputmode="decimal" data-g="anz" value="' + esc(o.anz) + '"></label>' +
+      '<label for="g-datum">Datum<input id="g-datum" type="date" max="' + L.heute() + '" data-g="datum" value="' + esc(o.datum) + '"></label>' +
+      '<label for="g-betrag">' + (o.art === 'verkauf' ? 'Erhalten' : 'Bezahlt') + ' insgesamt €<input id="g-betrag" type="number" min="0" step="any" inputmode="decimal" data-g="betrag" value="' + esc(o.betrag) + '"></label>' +
+      '<label for="g-haendler">Händler<input id="g-haendler" data-g="haendler" maxlength="80" value="' + esc(o.haendler) + '" placeholder="freiwillig"></label></div>' +
+      '<p class="fehler mt" id="g-fehler" aria-live="polite">' + esc(o.fehler || '') + '</p>' +
+      (o.warnung ? '<div class="frage" role="alert"><p><b>Stimmt der Betrag?</b></p><p>' + esc(o.warnung) + '</p></div>' : '') +
+      '<div class="reihe"><button class="pri" type="submit" id="g-ok">' + (o.warnung ? 'Ja, so eintragen' : 'Eintragen') + '</button></div></form>');
+  }
+  async function goldSpeichern() {
+    var o = S.gk, eigen = o.stk === 'eigen', st = eigen ? [String(o.bez || '').trim(), num(o.fein)] : GOLDSTUECKE[Number(o.stk)], anz = num(o.anz), b = num(o.betrag), p = goldPos();
+    var err = function (t) { o.fehler = t; o.warnung = ''; goldBlatt(); };
+    o.fehler = '';
+    if (!st[0] || !(st[1] > 0)) return err('Bitte Bezeichnung und Feingold in Gramm angeben.');
+    if (!(anz > 0) || !(b > 0) || !o.datum) return err('Bitte Anzahl, Datum und Betrag ausfüllen.');
+    if (o.datum > L.heute()) return err('Das Datum liegt in der Zukunft.');
+    var m = anz * st[1];
+    if (o.art === 'verkauf' && m > (p ? p.stueck : 0) + 1e-6) return err('So viel Gold ist nicht eingetragen.');
+    /* Tippfehler abfangen: Der Preis je Gramm sollte in der Nähe des Goldkurses von damals liegen */
+    var am = goldAm(o.datum), v = am ? b / m / am : null;
+    if (v && (v < 0.8 || v > 1.35) && !o.warnung) { o.warnung = 'Das sind ' + eur(b / m) + ' je Gramm Feingold. Der Goldkurs lag am ' + L.datum(o.datum) + ' bei ' + eur(am) + '.'; goldBlatt(); return; }
+    $('#g-ok').disabled = true;
+    try {
+      await q(sb.from('gold_kaeufe').insert({ art: o.art, datum: o.datum, bezeichnung: st[0], anzahl: anz, feingramm: Math.round(st[1] * 1e6) / 1e6, betrag_eur: runden(b), haendler: String(o.haendler || '').trim() || null, quelle: 'hand' }));
+      var art = o.art; schliesse(); await neu(); toast(art === 'kauf' ? 'Goldkauf eingetragen.' : 'Goldverkauf eingetragen.');
+    } catch (e) { if (S.gk) err(meldung(e)); else toast(meldung(e)); }
+  }
+
   /* ---------- Depot ---------- */
   function karte(p) {
     var id = esc(p.wertpapier_id), ke = num(p.kurs_eur), hatKurs = p.kurs !== null && p.kurs !== undefined, kz = S.kz[p.symbol] || {};
@@ -475,16 +591,19 @@
     var meine = {}; S.pos.forEach(function (p) { if ((num(p.stueck) > 0 || p.beobachten) && PLATZ[p.boerse]) meine[PLATZ[p.boerse]] = true; });
     var bzAlle = L.boersen(new Date()), bz = bzAlle.filter(function (b) { return meine[b.id]; });
     if (!bz.length) bz = bzAlle;
+    var gp = goldPos();
     return {
       band: '<div class="oben"><h1>Depot</h1><button type="button" class="rund' + (S.dreht ? ' dreht' : '') + '" data-act="aktualisieren" aria-label="Kurse jetzt aktualisieren"><svg viewBox="0 0 24 24">' + IC.neu + '</svg></button></div>' +
         '<div class="gross">' + eur(s.wert) + '</div>' +
         (pos.length ? '<div class="zeile"><span class="chip">' + eur(s.gv, 1) + ' / ' + pct(s.kosten ? s.gv / s.kosten * 100 : 0) + '</span><span>seit Kauf inkl. Spesen</span></div>' +
           (tag === null ? '' : '<div class="zeile"><span>Heute ' + eur(s.heute, 1) + ' (' + pct(tag) + ')</span></div>') +
           (ev ? '<div class="zeile"><span>Seit Kauf, nur Kurse: Depot ' + pct((ev.w / ev.k - 1) * 100, true, 1) + ', Welt-ETF ' + pct((ev.e / ev.k - 1) * 100, true, 1) + '</span></div>' : '') : '') +
+        (gp && num(gp.stueck) > 0 && gp.wert_eur ? '<div class="zeile"><span>Dazu Gold ' + eur(gp.wert_eur) + ', zusammen ' + eur(s.wert + gp.wert_eur) + '</span></div>' : '') +
         '<div class="zeile"><span>' + esc(L.boersenKurz(bz)) + '</span></div>',
       main: (alt ? '<p class="hinweis warn">' + esc(alt) + '</p>' : '') +
         (inhaber() ? '' : '<p class="hinweis">Du liest mit. Orders, Alarme und Konditionen ändert nur der Inhaber des Depots.</p>') +
         (pos.length ? pos.map(karte).join('') : '<div class="card"><h3>Noch keine Position</h3><p class="mut" style="margin:0">' + (inhaber() ? 'Lies unten eine Abrechnung aus George ein oder trag einen Kauf von Hand ein.' : 'Sobald ein Kauf eingetragen ist, erscheint er hier.') + '</p></div>') +
+        goldKarte(gp) +
         (beob.length || inhaber() ? '<section class="card"><h3>Beobachtungsliste</h3>' +
           (beob.length ? beob.map(function (p) {
             var t = p.kurs !== null && p.kurs !== undefined && num(p.vortag_eur) ? (num(p.kurs_eur) / num(p.vortag_eur) - 1) * 100 : null;
@@ -548,10 +667,10 @@
     if (a.art === 'breakeven') return 'Break-even wird erreicht' + (p && p.breakeven_eur ? ', derzeit bei ' + eur(p.breakeven_eur) : '');
     if (a.art === 'verlust') return 'Verlust seit Kauf übersteigt ' + eur(a.wert);
     var auto = a.wert === null || a.wert === undefined, s = a.art === 'tagessturz' ? L.schwelleTag(num(kz.sigma_tag)) : L.schwelleWoche(num(kz.sigma_tag));
-    return (a.art === 'tagessturz' ? 'Sturz an einem Tag um ' : 'Rutsch über 5 Handelstage um ') + nf(auto ? s : a.wert, 1) + '\u00a0% oder mehr' + (auto ? '<div class="mut">Schwelle folgt der Schwankung der Aktie</div>' : '');
+    return (a.art === 'tagessturz' ? 'Sturz an einem Tag um ' : 'Rutsch über 5 Handelstage um ') + nf(auto ? s : a.wert, 1) + '\u00a0% oder mehr' + (auto ? '<div class="mut">Schwelle folgt der Schwankung ' + (p && p.symbol === GOLD ? 'des Goldkurses' : 'der Aktie') + '</div>' : '');
   }
   function vAlarme() {
-    var zeilen = S.pos.map(function (p) {
+    var zeilen = mitGold().map(function (p) {
       var al = S.alarme.filter(function (a) { return String(a.wertpapier_id) === String(p.wertpapier_id); });
       if (!al.length) return '';
       return '<h4>' + esc(p.name) + '</h4>' + al.map(function (a) {
@@ -563,7 +682,7 @@
             '<button type="button" class="klein" data-act="alarm-weg" data-id="' + esc(a.id) + '" aria-label="Warnung löschen">Löschen</button></div>' : '') + '</div>';
       }).join('');
     }).join('');
-    var alle = S.pos, push = { an: 'Mitteilungen sind auf diesem Gerät eingeschaltet.', aus: 'Auf diesem Gerät kommen noch keine Mitteilungen an.', gesperrt: 'Mitteilungen sind für diese App in den Einstellungen des Geräts gesperrt.', fehlt: 'Dieses Gerät kann so keine Mitteilungen empfangen. Auf dem iPhone: die App über „Teilen“ zum Home-Bildschirm hinzufügen und von dort öffnen.', unbekannt: 'Prüfe Mitteilungen …' }[S.push];
+    var alle = mitGold(), push = { an: 'Mitteilungen sind auf diesem Gerät eingeschaltet.', aus: 'Auf diesem Gerät kommen noch keine Mitteilungen an.', gesperrt: 'Mitteilungen sind für diese App in den Einstellungen des Geräts gesperrt.', fehlt: 'Dieses Gerät kann so keine Mitteilungen empfangen. Auf dem iPhone: die App über „Teilen“ zum Home-Bildschirm hinzufügen und von dort öffnen.', unbekannt: 'Prüfe Mitteilungen …' }[S.push];
     return {
       band: '<h1>Alarme</h1><p>Warnungen kommen als Mitteilung auf jedes Handy, das sich dafür anmeldet.</p>',
       main: '<section class="card"><h3>Mitteilungen</h3><p style="margin:0">' + push + '</p><div class="reihe">' +
@@ -571,7 +690,7 @@
         (S.push === 'an' ? '<button type="button" data-act="push-probe">Probe schicken</button>' : '') + '</div></section>' +
         '<section class="card warnungen"><h3>Warnungen</h3>' + (zeilen || '<p class="mut" style="margin:0">Noch keine Warnung eingerichtet.</p>') + '</section>' +
         (inhaber() && alle.length ? '<section class="card"><h3>Neue Warnung</h3><form id="alarmform" class="zwei" novalidate>' +
-          '<label class="ganz" for="a-wid">Aktie<select id="a-wid">' + alle.map(function (p) { return '<option value="' + esc(p.wertpapier_id) + '">' + esc(p.name) + '</option>'; }).join('') + '</select></label>' +
+          '<label class="ganz" for="a-wid">' + (S.goldWp ? 'Aktie oder Gold' : 'Aktie') + '<select id="a-wid">' + alle.map(function (p) { return '<option value="' + esc(p.wertpapier_id) + '">' + esc(p.name) + '</option>'; }).join('') + '</select></label>' +
           '<label class="ganz" for="a-art">Warnen, wenn<select id="a-art">' + Object.keys(ARTEN).map(function (k) { return '<option value="' + k + '">' + ARTEN[k] + '</option>'; }).join('') + '</select></label>' +
           '<label class="ganz" for="a-wert"><span id="a-wert-t">Kurs</span><input id="a-wert" type="number" min="0" step="0.01" inputmode="decimal"></label>' +
           '<p class="ganz fehler" id="a-fehler" aria-live="polite"></p><div class="ganz"><button class="pri" type="submit">Warnung anlegen</button></div></form></section>' : '') +
@@ -978,6 +1097,7 @@
   }
   function kaufkurs(p) {
     if (!p || !(num(p.stueck) > 0)) return null;
+    if (p.gold) return num(p.einstand);
     var st = 0, w = 0, ziel = p.waehrung || 'EUR', fehlt = false;
     (S.trades || []).forEach(function (t) {
       if (String(t.wertpapier_id) !== String(p.wertpapier_id) || t.art !== 'kauf') return;
@@ -1001,9 +1121,12 @@
     var seitKauf = z === 'kauf' && p && p.erster_kauf, kk0 = seitKauf ? kaufkurs(p) : null;
     if (seitKauf && !kk0) return '<p class="mut" style="margin:12px 0 0">' + (S.fx && S.fx.laedt ? 'Lade …' : 'Für diese Position fehlt ein Kaufkurs aus einer Abrechnung.') + '</p>';
     var ab = seitKauf ? p.erster_kauf : isoVor(KZEIT[z][1]), heute = L.heute();
-    var pts = kd.rows.filter(function (r) { return seitKauf ? r.tag > ab : r.tag >= ab; });
+    /* Gold wird oft in mehreren Teilen gekauft: Dort beginnt „Seit Kauf“ beim Goldkurs vom ersten Kauftag, der eigene Schnitt ist nur die Linie */
+    var vomKaufkurs = seitKauf && !p.gold;
+    if (seitKauf && p.gold) ab = kd.rows.reduce(function (t, r) { return r.tag <= p.erster_kauf ? r.tag : t; }, ab);
+    var pts = kd.rows.filter(function (r) { return vomKaufkurs ? r.tag > ab : r.tag >= ab; });
     /* Seit Kauf beginnt die Kurve beim eigenen Kaufkurs; danach folgen die Schlusskurse */
-    if (seitKauf) pts = [{ tag: ab, k: kk0, kauf: true }].concat(pts);
+    if (vomKaufkurs) pts = [{ tag: ab, k: kk0, kauf: true }].concat(pts);
     if (live && kurs > 0) {
       if (pts.length && pts[pts.length - 1].tag === heute && !pts[pts.length - 1].kauf) pts[pts.length - 1] = { tag: heute, k: kurs, live: true };
       else if (pts.length) pts = pts.concat([{ tag: heute, k: kurs, live: true }]);
@@ -1020,9 +1143,9 @@
     var iKauf = -1;
     if (p && p.erster_kauf && p.erster_kauf >= pts[0].tag) pts.some(function (x, i) { if (x.tag >= p.erster_kauf) { iKauf = i; return true; } return false; });
     var v = pts[n - 1].k / pts[0].k - 1, dat = function (t) { return L.datum(t); };
-    var info = '<b class="' + cls(v) + '">' + pct(v * 100, true, 1) + '</b> ' + (seitKauf ? 'seit deinem Kauf am ' + esc(dat(ab)) : KZEIT[z][2]) + ' <span class="mut nw">von ' + (seitKauf ? 'Kaufkurs ' : '') + L.geld(pts[0].k, waehrung) + ' auf ' + L.geld(pts[n - 1].k, waehrung) + '</span>';
-    var tageSeit = seitKauf ? pts.filter(function (x) { return !x.kauf && !x.live; }).length : 0;
-    var kurzHinweis = seitKauf && tageSeit < 5 ? '<p class="mut" style="margin:6px 0 0">' + (tageSeit === 0 ? 'Der Kauf ist ganz frisch, die Kurve zeigt nur deinen Kaufkurs und den Kurs jetzt.' : 'Erst ' + (tageSeit === 1 ? 'ein Handelstag' : tageSeit + ' Handelstage') + ' seit dem Kauf, die Kurve ist noch kurz.') + '</p>' : '';
+    var info = '<b class="' + cls(v) + '">' + pct(v * 100, true, 1) + '</b> ' + (seitKauf ? (p.gold ? 'Goldkurs seit deinem ersten Kauf am ' + esc(dat(p.erster_kauf)) : 'seit deinem Kauf am ' + esc(dat(ab))) : KZEIT[z][2]) + ' <span class="mut nw">von ' + (vomKaufkurs ? 'Kaufkurs ' : '') + L.geld(pts[0].k, waehrung) + ' auf ' + L.geld(pts[n - 1].k, waehrung) + '</span>';
+    var tageSeit = vomKaufkurs ? pts.filter(function (x) { return !x.kauf && !x.live; }).length : 0;
+    var kurzHinweis = vomKaufkurs && tageSeit < 5 ? '<p class="mut" style="margin:6px 0 0">' + (tageSeit === 0 ? 'Der Kauf ist ganz frisch, die Kurve zeigt nur deinen Kaufkurs und den Kurs jetzt.' : 'Erst ' + (tageSeit === 1 ? 'ein Handelstag' : tageSeit + ' Handelstage') + ' seit dem Kauf, die Kurve ist noch kurz.') + '</p>' : '';
     var waehrHinweis = seitKauf && waehrung === 'USD' ? '<p class="mut" style="margin:6px 0 0">Kurve in Dollar; dein Kaufkurs in Euro ist zum Kurs vom Kauftag umgerechnet. In Euro kann das Ergebnis wegen des Wechselkurses anders aussehen.</p>' : '';
     S.kpts[kid] = { pts: pts, lo: lo, hi: hi, w: waehrung, kk: kk, info: info };
     return '<p class="kinfo" id="ki-' + kid + '" aria-live="polite">' + info + '</p>' +
@@ -1329,7 +1452,7 @@
 
   /* ---------- Order eintragen (Blatt) ---------- */
   function oeffne(html) {
-    if (!blatt) { blatt = document.createElement('dialog'); blatt.className = 'blatt'; document.body.appendChild(blatt); blatt.addEventListener('close', function () { S.order = null; S.beob = null; }); }
+    if (!blatt) { blatt = document.createElement('dialog'); blatt.className = 'blatt'; document.body.appendChild(blatt); blatt.addEventListener('close', function () { S.order = null; S.beob = null; S.gk = null; }); }
     blatt.innerHTML = '<div class="innen">' + html + '</div>';
     if (!blatt.open) blatt.showModal();
   }
@@ -1527,6 +1650,11 @@
       var t = S.trades.find(function (x) { return x.id === d.id; }); if (!t) return;
       try { await q(sb.from('trades').delete().eq('id', d.id)); await neu(); toast('Buchung gelöscht.', async function () { try { await q(sb.from('trades').insert(t)); await neu(); } catch (e) { toast(meldung(e)); } }); } catch (e) { toast(meldung(e)); }
     },
+    'gold-neu': function () { kurveLaden(GOLD); S.gk = { art: 'kauf', stk: 0, bez: '', fein: '', anz: 1, datum: L.heute(), betrag: '', haendler: '', fehler: '', warnung: '' }; goldBlatt(); },
+    'gold-weg': async function (d) {
+      var k = (S.goldKaeufe || []).find(function (x) { return x.id === d.id; }); if (!k) return;
+      try { await q(sb.from('gold_kaeufe').delete().eq('id', d.id)); await neu(); toast('Eintrag gelöscht.', async function () { try { await q(sb.from('gold_kaeufe').insert(k)); await neu(); } catch (e) { toast(meldung(e)); } }); } catch (e) { toast(meldung(e)); }
+    },
     'push-an': pushAn,
     'push-probe': async function () { try { var r = await fn('melden', 'test=1', { test: true }); toast(r.gesendet ? 'Probe ist unterwegs.' : 'Für dieses Gerät ist keine Anmeldung gespeichert. Bitte Mitteilungen neu einschalten.'); } catch (e) { toast(meldung(e)); } },
     passwort: function () {
@@ -1548,6 +1676,7 @@
     if (d.kzeit) { S.pr.zeit = d.kzeit; render(); return; }
     if (d.dzeit && d.dsym) { S.dz[d.dsym] = d.dzeit; render(); return; }
     if (d.oart && S.order) { S.order.art = d.oart; orderBlatt(); return; }
+    if (d.gart && S.gk) { S.gk.art = d.gart; S.gk.fehler = S.gk.warnung = ''; goldBlatt(); return; }
     if (d.marktart) { S.mk.art = d.marktart; S.mk.offen = null; render(); return; }
     if (d.zeit) { S.mk.zeit = d.zeit; render(); return; }
     if (d.gruppe) { S.mk.gruppe = d.gruppe; S.mk.offen = null; render(); return; }
@@ -1561,10 +1690,12 @@
     else if (t.id === 'p-betrag') { S.pr.betrag = parseFloat(t.value) || 0; pruefAus(); }
     else if (t.id === 'p-such') { S.pr.such = t.value; pruefTreffer(); }
     else if (t.dataset.o && S.order && t.tagName !== 'SELECT') S.order[t.dataset.o] = t.value;
+    else if (t.dataset.g && S.gk && t.tagName !== 'SELECT') { S.gk[t.dataset.g] = t.value; if (S.gk.warnung) { S.gk.warnung = ''; var fr = blatt && blatt.querySelector('.frage'); if (fr) fr.remove(); $('#g-ok').textContent = 'Eintragen'; } }
   });
   document.addEventListener('change', function (e) {
     var t = e.target;
     if (t.id === 'pdf-in') { var f = t.files && t.files[0]; t.value = ''; if (f) pdfEinlesen(f); }
+    else if (t.id === 'g-stk' && S.gk) { S.gk.stk = t.value; S.gk.fehler = S.gk.warnung = ''; goldBlatt(); }
     else if (t.id === 'o-wid' && S.order) { S.order.wid = t.value; orderBlatt(); }
     else if (t.name === 'o-symbol' && S.order && S.order.treffer) { var x = S.order.treffer[Number(t.value)]; S.order.symbol = x.symbol; S.order.branche = x.branche || ''; }
     else if (t.dataset.aktiv) { q(sb.from('alarme').update({ aktiv: t.checked }).eq('id', t.dataset.aktiv)).then(function () { return laden(true); }).catch(function (er) { toast(meldung(er)); }); }
@@ -1580,6 +1711,7 @@
         var r = await sb.auth.signInWithPassword({ email: $('#l-mail').value.trim(), password: $('#l-pw').value });
         if (r.error) $('#l-fehler').textContent = /invalid/i.test(r.error.message) ? 'E-Mail oder Passwort stimmt nicht.' : r.error.message;
       } else if (id === 'orderform') { await orderSpeichern(); }
+      else if (id === 'goldform') { if (S.gk) await goldSpeichern(); }
       else if (id === 'beobform') {
         var bs = $('#b-such').value.trim(); if (bs.length < 2 || !S.beob) return;
         S.beob.such = bs;
@@ -1587,7 +1719,7 @@
         if (S.beob) beobBlatt();
       } else if (id === 'alarmform') {
         var art = $('#a-art').value, wert = parseFloat($('#a-wert').value), auto = art === 'tagessturz' || art === 'wochenrutsch', ap = wp($('#a-wid').value);
-        if ((art === 'breakeven' || art === 'verlust') && !(ap && num(ap.stueck) > 0)) { $('#a-fehler').textContent = 'Diese Warnung gibt es nur für Aktien, die im Depot liegen.'; return; }
+        if ((art === 'breakeven' || art === 'verlust') && !(ap && num(ap.stueck) > 0)) { $('#a-fehler').textContent = ap && ap.symbol === GOLD ? 'Für Gold gibt es nur Warnungen zum Kurs.' : 'Diese Warnung gibt es nur für Aktien, die im Depot liegen.'; return; }
         if (art !== 'breakeven' && !auto && !(wert > 0)) { $('#a-fehler').textContent = 'Bitte einen Wert eingeben.'; return; }
         await q(sb.from('alarme').insert({ wertpapier_id: Number($('#a-wid').value), art: art, wert: art === 'breakeven' || !(wert > 0) ? null : wert }));
         await neu(); toast('Warnung angelegt.');

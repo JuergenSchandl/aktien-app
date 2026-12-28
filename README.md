@@ -6,6 +6,8 @@ Unter „Prüfen“ gibt es zu jeder Aktie der Marktliste ein Lagebild: was auff
 
 **ETFs** haben unter „Markt“ einen eigenen Reiter (Themen: Breit, Rüstung, Gesundheit, Technik) und unter „Prüfen“ ein eigenes Lagebild: Kurve, Kosten, Inhalt (Index, größte Positionen), österreichischer Meldestatus und wie es bei diesem ETF früher lief. Punktezahl und Sprung-Hinweise gibt es dort bewusst nicht. Die Stammdaten stehen von Hand gepflegt in `etf_stamm` (Quelle justETF, den Meldestatus bitte vor dem Kauf bei der OeKB prüfen), die Schlusskurse holt `private.etf_taeglich()` werktags in `kurs_tage`. ETFs stehen nicht in der Aktienliste `markt`, damit deren Statistik unberührt bleibt. Ein neuer ETF ist eine neue Zeile in `etf_stamm` plus `private.etf_verlauf_holen(symbol, '10y')` für die Kursgeschichte.
 
+**Gold** hat eine eigene Karte im Depot: Kurs in Euro je Gramm und je Unze mit denselben Zeiträumen wie die Aktien, dazu eigene Käufe von Münzen und Barren (`gold_kaeufe`). Gold zählt nicht zum Depotwert, damit dieser zum Bankdepot passt. Den Kurs rechnet der Server aus dem Gold-Terminkurs (`GC=F`) und Euro/Dollar unter dem Kürzel `GOLD_G`: `private.gold_live()` alle zwei Minuten, `private.gold_tage()` für die Schlusskurse.
+
 Die App rechnet und warnt. Sie ist keine Anlageberatung und gibt keine Kauf- oder Verkaufsempfehlungen.
 
 ## Aufbau
